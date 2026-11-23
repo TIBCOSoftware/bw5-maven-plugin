@@ -156,14 +156,27 @@ public abstract class AbstractBw5Mojo extends AbstractMojo {
     }
 
     /**
-     * Returns all dependencies of type bw5module (projlibs).
+     * Returns the projlib dependencies, excluding test-scoped ones.
+     *
+     * <p>A test-scoped projlib (e.g. a testing framework) must never reach the EAR or the
+     * staged {@code bw-lib}. Goals that resolve with {@code COMPILE_PLUS_RUNTIME} never see one
+     * anyway; the explicit filter keeps that true for goals that resolve the test scope.</p>
      */
     protected List<Artifact> getProjectlibDependencies() {
+        return getProjectlibDependencies(false);
+    }
+
+    /**
+     * Returns projlib dependencies, optionally including test-scoped artifacts. The test scope
+     * is only present when the calling goal resolves it ({@code ResolutionScope.TEST}).
+     */
+    protected List<Artifact> getProjectlibDependencies(boolean includeTestScope) {
         List<Artifact> projlibs = new ArrayList<>();
         Set<Artifact> artifacts = project.getArtifacts();
         if (artifacts != null) {
             for (Artifact artifact : artifacts) {
-                if ("projlib".equals(artifact.getType())) {
+                if ("projlib".equals(artifact.getType())
+                        && (includeTestScope || !Artifact.SCOPE_TEST.equals(artifact.getScope()))) {
                     projlibs.add(artifact);
                 }
             }
@@ -175,6 +188,14 @@ public abstract class AbstractBw5Mojo extends AbstractMojo {
      * Returns all JAR dependencies (compile + runtime scope, excluding projlibs).
      */
     protected List<Artifact> getJarDependencies() {
+        return getJarDependencies(false);
+    }
+
+    /**
+     * Returns JAR dependencies (never provided-scoped), optionally including test-scoped ones.
+     * The test scope is only present when the calling goal resolves it.
+     */
+    protected List<Artifact> getJarDependencies(boolean includeTestScope) {
         List<Artifact> jars = new ArrayList<>();
         Set<Artifact> artifacts = project.getArtifacts();
         if (artifacts != null) {
@@ -183,7 +204,7 @@ public abstract class AbstractBw5Mojo extends AbstractMojo {
                 String scope = artifact.getScope();
                 if ("jar".equals(type)
                         && !Artifact.SCOPE_PROVIDED.equals(scope)
-                        && !Artifact.SCOPE_TEST.equals(scope)) {
+                        && (includeTestScope || !Artifact.SCOPE_TEST.equals(scope))) {
                     jars.add(artifact);
                 }
             }
