@@ -342,6 +342,8 @@ Runs the BW5 application locally using the BW engine installed on the machine. A
 | `classpathMode` | `bw5.run.classpathMode` | `libDir` | — | What to add to the engine Java classpath: `libDir` (the `target/bw-lib` staging directory), `dependencies` (each resolved JAR) or `none` |
 | `classpathPosition` | `bw5.run.classpathPosition` | `prepend` | — | Which TRA variable receives them: `prepend` (`CUSTOM_EXT_PREPEND_CP`, ahead of the TIBCO entries) or `append` (`CUSTOM_EXT_APPEND_CP`, behind them) |
 | `projectUserHome` | `bw5.run.projectUserHome` | `false` | — | If `true`, sets `user.home` to the build directory on the engine JVM, so anything resolved against `~` stays inside `target/` |
+| `disabledProcessStarters` | `bw5.run.disabledProcessStarters` | — | — | Glob patterns (`*`, `?`) of process starters / service agents to keep from starting, matched against the repository path (with or without leading slash and extension) and the starter name. Projlib processes are included under their library-relative path |
+| `disabledStarterTypes` | `bw5.run.disabledStarterTypes` | — | — | Glob patterns of starter types — the `<pd:type>` (or a service agent's `<resourceType>`) and its simple name, e.g. `TimerEventSource`, `*JMS*EventSource` |
 | `includeTestScope` | `bw5.run.includeTestScope` | `false` | — | If `true`, test-scoped projlibs and JARs (a BW testing framework, mocks) get aliases and join the engine classpath — in `libDir` mode staged into their own `target/bw-test-lib`, after `bw-lib`. A test-scoped projlib listed in `.designtimelibs` is aliased even without this flag, so the engine still starts |
 | `skip` | `bw5.skip` | `false` | — | If `true`, skips the goal entirely |
 

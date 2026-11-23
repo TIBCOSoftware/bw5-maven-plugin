@@ -17,10 +17,12 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 
 /**
  * Runs a TIBCO BusinessWorks 5.x application locally using the BW Engine.
@@ -172,6 +174,41 @@ public class RunBwMojo extends AbstractBw5Mojo {
      */
     @Parameter(defaultValue = "false", property = "bw5.run.includeTestScope")
     private boolean includeTestScope;
+
+    /** Engine property that keeps a starter from starting; see {@link #disabledProcessStarters}. */
+    static final String ENABLE_ON_STARTUP_PREFIX = "EnableOnStartup.";
+
+    /**
+     * Process starters and service agents to keep from starting, as glob patterns ({@code *},
+     * {@code ?}; case-sensitive) matched against the repository path — with or without the
+     * leading slash and the {@code .process}/{@code .serviceagent} extension — and against the
+     * starter's name. Processes inside imported projlibs are included under their
+     * library-relative path.
+     *
+     * <p>Each match becomes {@code EnableOnStartup.<path>=false} in {@code bwengine.properties},
+     * the property TIBCO's own deployment writes for a {@code <bwprocess>} whose
+     * {@code <enabled>} is {@code false}. The engine applies it when it starts: the starter does
+     * not create jobs, but its shared resources are still initialised, and a later engine resume
+     * re-enables it. Typical use: silence timers and pollers that would hit real systems while
+     * running locally or under test.</p>
+     *
+     * <pre>
+     * &lt;disabledProcessStarters&gt;
+     *   &lt;processStarter&gt;Billing/Retry*&lt;/processStarter&gt;
+     * &lt;/disabledProcessStarters&gt;
+     * </pre>
+     */
+    @Parameter(property = "bw5.run.disabledProcessStarters")
+    private List<String> disabledProcessStarters;
+
+    /**
+     * Starter types to keep from starting, as glob patterns matched against the starter's
+     * {@code <pd:type>} — or a service agent's {@code <resourceType>} — and its simple name,
+     * e.g. {@code TimerEventSource} or {@code *JMS*EventSource}. See
+     * {@link #disabledProcessStarters} for what disabling does.
+     */
+    @Parameter(property = "bw5.run.disabledStarterTypes")
+    private List<String> disabledStarterTypes;
 
     /** TRA entry that becomes {@code -Duser.home} on the engine JVM. */
     private static final String USER_HOME_KEY = "java.property.user.home";
@@ -459,6 +496,44 @@ public class RunBwMojo extends AbstractBw5Mojo {
         return entries;
     }
 
+    /**
+     * Engine names of the starters selected by {@code disabledProcessStarters} /
+     * {@code disabledStarterTypes}, scanned from the project sources and from every projlib an
+     * alias in {@code entries} points at — exactly what the engine can load, including libraries
+     * aliased only by the user's properties file.
+     */
+    private Set<String> disabledStarterNames(Map<String, String> entries) throws MojoExecutionException {
+        boolean none = (disabledProcessStarters == null || disabledProcessStarters.isEmpty())
+            && (disabledStarterTypes == null || disabledStarterTypes.isEmpty());
+        if (none) {
+            return Collections.emptySet();
+        }
+        List<StarterScanner.Starter> starters = new ArrayList<>();
+        try {
+            starters.addAll(StarterScanner.scanDirectory(getEffectiveSourceDir()));
+            Set<String> scanned = new LinkedHashSet<>();
+            for (Map.Entry<String, String> e : entries.entrySet()) {
+                File lib = new File(e.getValue());
+                if (e.getKey().startsWith("tibco.alias.") && e.getValue().endsWith(".projlib")
+                        && lib.exists() && scanned.add(lib.getAbsolutePath())) {
+                    starters.addAll(StarterScanner.scanProjlib(lib));
+                }
+            }
+        } catch (IOException e) {
+            throw new MojoExecutionException("Failed to scan process starters: " + e.getMessage(), e);
+        }
+        List<String> unmatched = new ArrayList<>();
+        Set<String> selected = StarterScanner.select(starters, disabledProcessStarters,
+            disabledStarterTypes, unmatched);
+        for (String pattern : unmatched) {
+            getLog().warn("No process starter or service agent matches '" + pattern + "'.");
+        }
+        if (!selected.isEmpty()) {
+            getLog().info("Disabled on startup (" + selected.size() + "): " + selected);
+        }
+        return selected;
+    }
+
     private File generateEngineProperties() throws MojoExecutionException {
         // LinkedHashMap preserves insertion order: aliases first, then user overrides
         Map<String, String> entries = new LinkedHashMap<>();
@@ -486,7 +561,13 @@ public class RunBwMojo extends AbstractBw5Mojo {
             getLog().info("Merged " + userProps.size() + " user properties from " + propertiesFile);
         }
 
-        // 3. Write in the format the engine reads it back with (java.util.Properties): see
+        // 3. Starters to keep from starting. Written after the user properties: a starter
+        //    selected explicitly in the plugin configuration must not be re-enabled by the file.
+        for (String name : disabledStarterNames(entries)) {
+            entries.put(ENABLE_ON_STARTUP_PREFIX + name, "false");
+        }
+
+        // 4. Write in the format the engine reads it back with (java.util.Properties): see
         //    escapeProperty. Written by hand only to keep the entries in insertion order.
         File outFile = new File(project.getBuild().getDirectory(), "bwengine.properties");
         try (BufferedWriter writer = new BufferedWriter(

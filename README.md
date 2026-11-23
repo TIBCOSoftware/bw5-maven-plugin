@@ -586,6 +586,8 @@ mvn package bw5:run -Dbw5.tibcoHome=/opt/tibco -Dbw5.run.classpathMode=none
 | `classpathPosition` | `bw5.run.classpathPosition` | `prepend` | Where those entries go: `prepend` or `append` |
 | `projectUserHome` | `bw5.run.projectUserHome` | `false` | Set `user.home` to `target/` on the engine JVM |
 | `includeTestScope` | `bw5.run.includeTestScope` | `false` | Give the engine the test-scoped projlibs and JARs too (aliases + classpath) |
+| `disabledProcessStarters` | `bw5.run.disabledProcessStarters` | — | Glob patterns of process starters / service agents not to start (path or starter name) |
+| `disabledStarterTypes` | `bw5.run.disabledStarterTypes` | — | Glob patterns of starter types not to start (e.g. `TimerEventSource`) |
 
 **Generated files** (rewritten on every run, never commit them):
 
@@ -607,6 +609,17 @@ The default is `libDir` because a project whose Java activities or custom functi
 This is the runtime counterpart of the design-time classpath that [`bw5:designer-setup`](#bw5designer-setup) injects into `designer.tra`.
 
 **Test-scoped dependencies.** A BW testing framework or a mock is best declared with `<scope>test</scope>`, so it never reaches the EAR. `bw5:run` and `bw5:designer-setup` resolve the test scope but leave those artifacts out unless asked: with `-Dbw5.run.includeTestScope=true` they get `tibco.alias.*` entries and join the engine classpath — in `libDir` mode from their own `target/bw-test-lib` (added after `target/bw-lib`, which stays free of test dependencies because the EAR is built from it), in `dependencies` mode straight from the local repository. `-Dbw5.designerSetup.includeTestScope=true` stages them for Designer and records them in `.designtimelibs`. Because that file keeps the entry, `bw5:run` always aliases a test-scoped projlib listed there, flag or not — otherwise the engine would stop with `BWENGINE-100088 "Library alias undefined"`. Packaging goals do not resolve the test scope at all.
+
+**Keeping starters quiet.** Locally, or under test, timers and pollers would hit real systems. List them in `disabledProcessStarters` (glob patterns on the repository path — with or without the leading slash and extension — or the starter name) or `disabledStarterTypes` (the starter `<pd:type>` or a service agent's `<resourceType>`, full or simple name), e.g. `-Dbw5.run.disabledStarterTypes=TimerEventSource,*JMS*EventSource`. The project sources and every projlib the engine can load are scanned; each match becomes `EnableOnStartup.<path>=false` in `bwengine.properties` — the same property TIBCO's deployment writes for a `<bwprocess>` whose `<enabled>` is `false` — and a pattern that matches nothing is reported. The engine applies it at startup only: the starter creates no jobs, but its shared resources are still initialised (a failing connection still fails), and an engine resume re-enables it.
+
+```xml
+<disabledProcessStarters>
+    <processStarter>Billing/Retry*</processStarter>
+</disabledProcessStarters>
+<disabledStarterTypes>
+    <starterType>TimerEventSource</starterType>
+</disabledStarterTypes>
+```
 
 **Self-contained runs.** With `bw5.run.projectUserHome=true` the generated TRA also sets `user.home` to `target/`, so anything the engine or a Java activity resolves against `~` — `~/.TIBCO`, caches, temp files, whatever a JDBC driver or logging framework writes — stays inside the build directory and disappears with `mvn clean`. Off by default, because it also hides configuration the developer keeps in their real home directory. The process working directory is separate and controlled by `bw5.run.workingDir`.
 

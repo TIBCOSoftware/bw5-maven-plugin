@@ -6,6 +6,7 @@ import org.jdom2.Namespace;
 import org.jdom2.input.SAXBuilder;
 
 import java.io.File;
+import java.io.InputStream;
 
 /**
  * Parses a TIBCO BusinessWorks 5 .process file to extract metadata
@@ -33,8 +34,15 @@ public class ProcessParser {
      * Parses a .process file and returns its metadata.
      */
     public ProcessMetadata parse(File processFile) throws Exception {
-        SAXBuilder builder = new SAXBuilder();
-        Document doc = builder.build(processFile);
+        return parse(new SAXBuilder().build(processFile));
+    }
+
+    /** As {@link #parse(File)}, reading from a stream (e.g. an entry of a {@code .projlib}). */
+    public ProcessMetadata parse(InputStream processXml) throws Exception {
+        return parse(new SAXBuilder().build(processXml));
+    }
+
+    private ProcessMetadata parse(Document doc) {
         Element root = doc.getRootElement();
 
         ProcessMetadata meta = new ProcessMetadata();
@@ -72,12 +80,23 @@ public class ProcessParser {
      * {@code name} to the service agent's BW repository path.</p>
      */
     public ProcessMetadata parseServiceAgent(File serviceAgentFile) throws Exception {
-        SAXBuilder builder = new SAXBuilder();
-        Document doc = builder.build(serviceAgentFile);
+        return parseServiceAgent(new SAXBuilder().build(serviceAgentFile));
+    }
+
+    /** As {@link #parseServiceAgent(File)}, reading from a stream. */
+    public ProcessMetadata parseServiceAgent(InputStream serviceAgentXml) throws Exception {
+        return parseServiceAgent(new SAXBuilder().build(serviceAgentXml));
+    }
+
+    private ProcessMetadata parseServiceAgent(Document doc) {
         Element root = doc.getRootElement();
 
         ProcessMetadata meta = new ProcessMetadata();
         meta.hasStarter = true;
+        // The agent's kind (ae.shared.JavaGlobalServiceAgent, service.definition) plays the role
+        // a starter's <pd:type> plays for a process.
+        Element resourceType = root.getChild("resourceType");
+        meta.starterType = resourceType != null ? resourceType.getTextTrim() : "";
         // <config>/<name> — plain (no-namespace) elements in a .serviceagent file
         Element config = root.getChild("config");
         if (config != null) {
@@ -104,8 +123,11 @@ public class ProcessParser {
         public boolean hasStarter;
         /** Name attribute of the starter element */
         public String starterName;
-        /** Type of the starter (e.g. "com.tibco.plugin.timer.TimerEventSource") */
-        String starterType;
+        /**
+         * Type of the starter (e.g. "com.tibco.plugin.timer.TimerEventSource"); for a service
+         * agent, its resource type (e.g. "ae.shared.JavaGlobalServiceAgent").
+         */
+        public String starterType;
 
         /** Returns the process path with leading slash for use in TIBCO.xml references */
         public String getReferencePath() {
