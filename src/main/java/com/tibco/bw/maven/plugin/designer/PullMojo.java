@@ -43,7 +43,7 @@ import java.util.regex.Pattern;
  */
 @Mojo(
     name = "designer-setup",
-    requiresDependencyResolution = ResolutionScope.COMPILE_PLUS_RUNTIME,
+    requiresDependencyResolution = ResolutionScope.TEST,
     threadSafe = false
 )
 public class PullMojo extends AbstractBw5Mojo {
@@ -87,6 +87,17 @@ public class PullMojo extends AbstractBw5Mojo {
     private boolean force;
 
     /**
+     * Include test-scoped projlibs and JARs when staging dependencies, so Designer can open
+     * test processes that use a testing framework delivered as a {@code <scope>test</scope>}
+     * projlib. Its File Alias is recorded in {@code .designtimelibs} like any other and is kept
+     * there afterwards; {@code bw5:run} always aliases such a library, so the engine still starts
+     * without {@code bw5.run.includeTestScope}. Designer, however, needs this flag on every run
+     * to keep the library's File Alias in {@code Designer5.prefs}.
+     */
+    @Parameter(defaultValue = "false", property = "bw5.designerSetup.includeTestScope")
+    private boolean includeTestScope;
+
+    /**
      * When {@code true}, launches TIBCO Designer after staging the dependencies.
      * Requires {@code bw5.tibcoHome} (or the {@code TIBCO_HOME} environment variable)
      * to be set so the plugin can locate the Designer executable.
@@ -127,8 +138,8 @@ public class PullMojo extends AbstractBw5Mojo {
         // Resolve effective .designtimelibs target dir
         File libsSourceDir = (designtimeLibsDir != null) ? designtimeLibsDir : bwSourceDir;
 
-        List<Artifact> projlibs = getProjectlibDependencies();
-        List<Artifact> jars = getJarDependencies();
+        List<Artifact> projlibs = getProjectlibDependencies(includeTestScope);
+        List<Artifact> jars = getJarDependencies(includeTestScope);
 
         if (projlibs.isEmpty() && jars.isEmpty()) {
             getLog().info("No projlib or JAR dependencies declared — nothing to pull.");

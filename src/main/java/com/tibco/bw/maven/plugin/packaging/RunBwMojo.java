@@ -2,6 +2,7 @@ package com.tibco.bw.maven.plugin.packaging;
 
 import com.tibco.bw.maven.plugin.descriptor.DesignTimeLibsParser;
 import com.tibco.bw.maven.plugin.tra.TraFile;
+import org.apache.commons.io.FileUtils;
 import org.apache.maven.artifact.Artifact;
 import org.apache.maven.plugin.MojoExecutionException;
 import org.apache.maven.plugin.MojoFailureException;
@@ -53,12 +54,17 @@ import java.util.Properties;
  * <pre>
  *   mvn bw5:run
  *   mvn bw5:run -Dbw5.run.background=true
+ *   mvn bw5:run -Dbw5.run.includeTestScope=true
  *   mvn bw5:run -Dbw5.tibcoHome=/opt/tibco -Dbw5.bwVersion=5.13.0
  * </pre>
+ *
+ * <p>The goal resolves the test scope so that {@code bw5.run.includeTestScope} can put
+ * test-scoped projlibs and JARs (a BW testing framework, mocks) in front of the engine, and so
+ * that a test-scoped projlib named in {@code .designtimelibs} can always be aliased.</p>
  */
 @Mojo(
     name = "run",
-    requiresDependencyResolution = ResolutionScope.COMPILE_PLUS_RUNTIME,
+    requiresDependencyResolution = ResolutionScope.TEST,
     threadSafe = false
 )
 public class RunBwMojo extends AbstractBw5Mojo {
@@ -149,6 +155,23 @@ public class RunBwMojo extends AbstractBw5Mojo {
      */
     @Parameter(defaultValue = "false", property = "bw5.run.projectUserHome")
     private boolean projectUserHome;
+
+    /**
+     * When {@code true}, test-scoped projlibs and JARs are made available to the engine as well:
+     * they get {@code tibco.alias.*} entries and join the engine classpath. Use it to run a BW
+     * testing framework or mocks delivered as {@code <scope>test</scope>} dependencies.
+     *
+     * <p>With {@code classpathMode=libDir} the test-scoped artifacts are staged into their own
+     * directory, {@code target/bw-test-lib}, added after {@code target/bw-lib} — the staged
+     * {@code bw-lib} itself never contains test dependencies, because the EAR is built from it.
+     * With {@code classpathMode=dependencies} they are added from the local repository.</p>
+     *
+     * <p>Independently of this flag, a test-scoped projlib named in the project's
+     * {@code .designtimelibs} always gets its alias, because the engine refuses to start when any
+     * name listed there is undefined (see {@link #designtimeAliasEntries}).</p>
+     */
+    @Parameter(defaultValue = "false", property = "bw5.run.includeTestScope")
+    private boolean includeTestScope;
 
     /** TRA entry that becomes {@code -Duser.home} on the engine JVM. */
     private static final String USER_HOME_KEY = "java.property.user.home";
@@ -407,24 +430,41 @@ public class RunBwMojo extends AbstractBw5Mojo {
         return aliases;
     }
 
+    /**
+     * The {@code tibco.alias.*} entries for the engine. The filename form is the baseline, for
+     * the projlibs and JARs in scope; the names the engine actually asks for are then read from
+     * the project's {@code .designtimelibs}, because that is where the imports are declared and
+     * the plugin has no way to guess them (see {@link #projlibAliasKey(String)}).
+     *
+     * <p>The {@code .designtimelibs} names are mapped against <em>every</em> resolved projlib,
+     * test-scoped ones included, whatever {@code includeTestScope} says. Running
+     * {@code bw5:designer-setup} with test scope records a testing framework there, and the
+     * file keeps it afterwards; leaving its alias undefined would make every later
+     * {@code bw5:run} fail with {@code BWENGINE-100088}. Defining an alias loads nothing — only
+     * imports do.</p>
+     */
+    Map<String, String> aliasEntries() {
+        Map<String, String> entries = new LinkedHashMap<>();
+        for (Artifact projlib : getProjectlibDependencies(includeTestScope)) {
+            entries.put(projlibAliasKey(projlib.getArtifactId()), projlib.getFile().getAbsolutePath());
+        }
+        Map<String, String> designtimePaths = new LinkedHashMap<>();
+        for (Artifact projlib : getProjectlibDependencies(true)) {
+            designtimePaths.put(projlib.getArtifactId(), projlib.getFile().getAbsolutePath());
+        }
+        entries.putAll(readDesigntimeAliases(designtimePaths));
+        for (Artifact jar : getJarDependencies(includeTestScope)) {
+            entries.put(jarAliasKey(jar), jar.getFile().getAbsolutePath());
+        }
+        return entries;
+    }
+
     private File generateEngineProperties() throws MojoExecutionException {
         // LinkedHashMap preserves insertion order: aliases first, then user overrides
         Map<String, String> entries = new LinkedHashMap<>();
 
-        // 1. Auto-generate tibco.alias entries from Maven dependencies. The filename form is the
-        //    baseline; the names the engine actually asks for are then read from the project's
-        //    .designtimelibs, because that is where the imports are declared and the plugin has no
-        //    way to guess them. See projlibAliasKey(String).
-        Map<String, String> projlibPaths = new LinkedHashMap<>();
-        for (Artifact projlib : getProjectlibDependencies()) {
-            String path = projlib.getFile().getAbsolutePath();
-            projlibPaths.put(projlib.getArtifactId(), path);
-            entries.put(projlibAliasKey(projlib.getArtifactId()), path);
-        }
-        entries.putAll(readDesigntimeAliases(projlibPaths));
-        for (Artifact jar : getJarDependencies()) {
-            entries.put(jarAliasKey(jar), jar.getFile().getAbsolutePath());
-        }
+        // 1. Auto-generate tibco.alias entries from Maven dependencies.
+        entries.putAll(aliasEntries());
         getLog().info("Generated " + entries.size() + " alias entrie(s) from Maven dependencies.");
 
         // 2. Merge user-provided properties (user wins over generated aliases)
@@ -535,10 +575,59 @@ public class RunBwMojo extends AbstractBw5Mojo {
         }
 
         List<String> jarPaths = new ArrayList<>();
-        for (Artifact jar : getJarDependencies()) {
+        for (Artifact jar : getJarDependencies(includeTestScope)) {
             jarPaths.add(jar.getFile().getAbsolutePath());
         }
-        return classpathEntries(classpathMode, libDirPath, jarPaths);
+        List<String> entries = classpathEntries(classpathMode, libDirPath, jarPaths);
+
+        // bw-lib is staged without test dependencies (the EAR is built from it), so in libDir
+        // mode the test-scoped artifacts get a directory of their own.
+        if (includeTestScope && CP_MODE_LIB_DIR.equalsIgnoreCase(classpathMode)) {
+            File testLibDir = new File(project.getBuild().getDirectory(), "bw-test-lib");
+            if (stageTestDependencies(testScoped(), testLibDir)) {
+                entries.add(testLibDir.getAbsolutePath());
+            }
+        }
+        return entries;
+    }
+
+    /** The resolved test-scoped projlibs and JARs. */
+    private List<Artifact> testScoped() {
+        List<Artifact> result = new ArrayList<>();
+        for (Artifact a : getProjectlibDependencies(true)) {
+            if (Artifact.SCOPE_TEST.equals(a.getScope())) result.add(a);
+        }
+        for (Artifact a : getJarDependencies(true)) {
+            if (Artifact.SCOPE_TEST.equals(a.getScope())) result.add(a);
+        }
+        return result;
+    }
+
+    /**
+     * Copies {@code artifacts} into {@code dir} as {@code <artifactId>-<version>.<type>},
+     * emptying it first so a dependency removed from the POM does not linger on the classpath.
+     * Package-private for testing.
+     *
+     * @return {@code true} when anything was staged (the directory is then worth adding)
+     */
+    static boolean stageTestDependencies(List<Artifact> artifacts, File dir)
+            throws MojoExecutionException {
+        try {
+            if (dir.isDirectory()) {
+                FileUtils.cleanDirectory(dir);
+            }
+            if (artifacts.isEmpty()) {
+                return false;
+            }
+            for (Artifact a : artifacts) {
+                FileUtils.copyFile(a.getFile(),
+                    new File(dir, a.getArtifactId() + "-" + a.getVersion() + "." + a.getType()));
+            }
+            return true;
+        } catch (IOException e) {
+            throw new MojoExecutionException("Failed to stage test dependencies into " + dir
+                + ": " + e.getMessage(), e);
+        }
     }
 
     /**
