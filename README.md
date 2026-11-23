@@ -524,6 +524,7 @@ mvn bw5:designer-setup -Dbw5.designerSetup.force=true
 | `force` | `bw5.designerSetup.force` | `false` | Force re-copy of all deps |
 | `launchDesigner` | `bw5.designerSetup.launchDesigner` | `false` | Open Designer after staging |
 | `projectUserDir` | `bw5.designerSetup.projectUserDir` | `false` | Also set `user.dir` to `target/` in the generated `designer.tra` |
+| `includeTestScope` | `bw5.designerSetup.includeTestScope` | `false` | Also stage test-scoped projlibs and JARs (e.g. a BW testing framework) for Designer |
 | `tibcoHome` | `bw5.tibcoHome` | `$TIBCO_HOME` | TIBCO installation root |
 
 > `projectUserDir` is off by default on purpose: the installed `designer.tra` sets `user.dir` to `%DESIGNER_HOME%`, which TIBCO documents as the application's default user directory, and overriding it changes how Designer resolves *every* relative path. Only `user.home` is needed for the preferences redirection.
@@ -584,6 +585,7 @@ mvn package bw5:run -Dbw5.tibcoHome=/opt/tibco -Dbw5.run.classpathMode=none
 | `classpathMode` | `bw5.run.classpathMode` | `libDir` | What to add to the engine's Java classpath: `libDir`, `dependencies`, `none` |
 | `classpathPosition` | `bw5.run.classpathPosition` | `prepend` | Where those entries go: `prepend` or `append` |
 | `projectUserHome` | `bw5.run.projectUserHome` | `false` | Set `user.home` to `target/` on the engine JVM |
+| `includeTestScope` | `bw5.run.includeTestScope` | `false` | Give the engine the test-scoped projlibs and JARs too (aliases + classpath) |
 
 **Generated files** (rewritten on every run, never commit them):
 
@@ -603,6 +605,8 @@ The default is `libDir` because a project whose Java activities or custom functi
 `classpathPosition=prepend` (the default) gives the project's own versions precedence. It also puts them ahead of the TIBCO hotfix, bouncycastle and Rendezvous entries that ship in `CUSTOM_EXT_PREPEND_CP`, so a transitive `xerces`, `log4j` or `commons-*` can shadow a library the engine itself depends on. Switch to `append` if the engine starts behaving oddly once dependencies are on the classpath.
 
 This is the runtime counterpart of the design-time classpath that [`bw5:designer-setup`](#bw5designer-setup) injects into `designer.tra`.
+
+**Test-scoped dependencies.** A BW testing framework or a mock is best declared with `<scope>test</scope>`, so it never reaches the EAR. `bw5:run` and `bw5:designer-setup` resolve the test scope but leave those artifacts out unless asked: with `-Dbw5.run.includeTestScope=true` they get `tibco.alias.*` entries and join the engine classpath — in `libDir` mode from their own `target/bw-test-lib` (added after `target/bw-lib`, which stays free of test dependencies because the EAR is built from it), in `dependencies` mode straight from the local repository. `-Dbw5.designerSetup.includeTestScope=true` stages them for Designer and records them in `.designtimelibs`. Because that file keeps the entry, `bw5:run` always aliases a test-scoped projlib listed there, flag or not — otherwise the engine would stop with `BWENGINE-100088 "Library alias undefined"`. Packaging goals do not resolve the test scope at all.
 
 **Self-contained runs.** With `bw5.run.projectUserHome=true` the generated TRA also sets `user.home` to `target/`, so anything the engine or a Java activity resolves against `~` — `~/.TIBCO`, caches, temp files, whatever a JDBC driver or logging framework writes — stays inside the build directory and disappears with `mvn clean`. Off by default, because it also hides configuration the developer keeps in their real home directory. The process working directory is separate and controlled by `bw5.run.workingDir`.
 

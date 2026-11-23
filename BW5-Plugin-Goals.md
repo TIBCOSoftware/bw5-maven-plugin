@@ -35,6 +35,9 @@ Generates an initial `pom.xml` for an existing BW5 project. It inspects the proj
 | `artifactId` | `artifactId` | _(from descriptor)_ | Maven artifactId. If omitted, derived from the `.archive` or `.libbuilder` name |
 | `version` | `version` | `1.0.0-SNAPSHOT` | Maven version for the generated project |
 | `force` | `bw5.init.force` | `false` | If `true`, overwrites an existing `pom.xml`. See warning below. |
+| `packaging` | `bw5.init.packaging` | _(auto-detected)_ | `bwear` or `projlib`. Overrides the detection from the descriptor files (`.archive` → `bwear`, `.libbuilder` → `projlib`) |
+| `archiveFile` | `bw5.init.archiveFile` | _(auto-detected)_ | Explicit `.archive` descriptor, e.g. one in a subdirectory. Forces `bwear` |
+| `libBuilderFile` | `bw5.init.libBuilderFile` | _(auto-detected)_ | Explicit `.libbuilder` descriptor outside `<projectDir>/` or `<projectDir>/Library/`. Forces `projlib` |
 
 ### Examples
 
@@ -103,6 +106,9 @@ The EAR contains:
 | `oldJavaCustomFunctions` | `bw5.oldJavaCustomFunctions` | `false` | If `true`, uses the `.javaxpath` bytecode already embedded in the source files instead of freshly compiled classes |
 | `skipManifest` | `bw5.skipManifest` | `false` | If `true`, skips generating `manifest-bw5.json` |
 | `includeFolderMetadata` | `bw5.includeFolderMetadata` | `false` | If `true`, includes `.folder` Designer metadata files in the PAR |
+| `copybookEncoding` | `bw5.copybookEncoding` | `ISO-8859-1` | Charset used to read raw `.cpy` COBOL copybooks. The default preserves every byte; `buildear` reads them as UTF-8 and corrupts non-ASCII text — set `UTF-8` to reproduce it exactly |
+| `extraEngineProperties` | `bw5.extraEngineProperties` | — | Extra `name=value` engine properties appended to each PAR's Adapter SDK Properties, with their `java.property.` twin (e.g. `com.tibco.plugin.restjson.escape.unicodeInText=true`). For toggles an administrator would add to `bwengine.xml` |
+| `archiveDescriptorFilterProcesses` | `bw5.archiveDescriptorFilterProcesses` | `false` | **Deprecated, ignored.** Reachability filtering is applied automatically when the `.archive` lists processes |
 | `skip` | `bw5.skip` | `false` | If `true`, skips the goal entirely |
 
 ### Examples
@@ -288,6 +294,8 @@ Generates a self-contained HTML documentation site for the BW5 project under `ta
 | Parameter | Maven property | Default | Description |
 |---|---|---|---|
 | `siteOutputDir` | `bw5.siteOutputDir` | `${project.build.directory}/site/bw5` | Output directory for the generated HTML documentation |
+| `generateMarkdown` | `bw5.site.generateMarkdown` | `false` | Also generate Markdown (`index.md`, `processes/*.md`) with the same structure |
+| `generatePdf` | `bw5.site.generatePdf` | `false` | Also generate `bw5-doc.pdf`: cover, table of contents, overview, one section per process (with its diagram) and per shared resource |
 | `bwProjectPath` | `bw5.bwProjectPath` | `${basedir}` | Root directory of the BW5 sources |
 | `skip` | `bw5.skip` | `false` | If `true`, skips the goal entirely |
 
@@ -334,6 +342,7 @@ Runs the BW5 application locally using the BW engine installed on the machine. A
 | `classpathMode` | `bw5.run.classpathMode` | `libDir` | — | What to add to the engine Java classpath: `libDir` (the `target/bw-lib` staging directory), `dependencies` (each resolved JAR) or `none` |
 | `classpathPosition` | `bw5.run.classpathPosition` | `prepend` | — | Which TRA variable receives them: `prepend` (`CUSTOM_EXT_PREPEND_CP`, ahead of the TIBCO entries) or `append` (`CUSTOM_EXT_APPEND_CP`, behind them) |
 | `projectUserHome` | `bw5.run.projectUserHome` | `false` | — | If `true`, sets `user.home` to the build directory on the engine JVM, so anything resolved against `~` stays inside `target/` |
+| `includeTestScope` | `bw5.run.includeTestScope` | `false` | — | If `true`, test-scoped projlibs and JARs (a BW testing framework, mocks) get aliases and join the engine classpath — in `libDir` mode staged into their own `target/bw-test-lib`, after `bw-lib`. A test-scoped projlib listed in `.designtimelibs` is aliased even without this flag, so the engine still starts |
 | `skip` | `bw5.skip` | `false` | — | If `true`, skips the goal entirely |
 
 ### Generated files
@@ -397,6 +406,7 @@ Downloads and stages projlib and JAR dependencies into a local folder so TIBCO D
 | `force` | `bw5.designerSetup.force` | `false` | If `true`, always overwrites staged files even if they appear up to date |
 | `launchDesigner` | `bw5.designerSetup.launchDesigner` | `false` | If `true`, launches TIBCO Designer after staging |
 | `projectUserDir` | `bw5.designerSetup.projectUserDir` | `false` | If `true`, the generated `designer.tra` also sets `user.dir` to the build directory. Off by default: the installed file sets it to `%DESIGNER_HOME%`, which Designer uses to resolve relative paths |
+| `includeTestScope` | `bw5.designerSetup.includeTestScope` | `false` | If `true`, test-scoped projlibs and JARs are staged too, so Designer can open test processes that use a testing framework. Its File Alias stays in `.designtimelibs` afterwards; keep the flag on for Designer to keep resolving it |
 | `tibcoHome` | `bw5.tibcoHome` | — | TIBCO installation root directory. Required only when `launchDesigner=true` |
 | `skip` | `bw5.skip` | `false` | If `true`, skips the goal entirely |
 
