@@ -1618,6 +1618,8 @@ public class BwEarMojo extends AbstractBw5Mojo {
         Set<String> visitedProcessPaths = new LinkedHashSet<>();
         Set<String> referencedResourcePaths = new LinkedHashSet<>();
         Queue<String> queue = new ArrayDeque<>();
+        // Referenced process → resources referencing it, to report calls that resolve to nothing
+        Map<String, List<BwFile>> referrers = new HashMap<>();
 
         // Validate that every .process declared in the descriptor exists on disk
         List<String> missingEntryPoints = new ArrayList<>();
@@ -1668,6 +1670,7 @@ public class BwEarMojo extends AbstractBw5Mojo {
                 if (norm.endsWith(".process")) {
                     if (!visitedProcessPaths.contains(norm)) {
                         getLog().debug("  serviceagent opImpl → process: " + norm);
+                        referrers.computeIfAbsent(norm, k -> new ArrayList<>()).add(sa);
                         queue.add(norm);
                     }
                 } else if (referencedResourcePaths.add(norm)) {
@@ -1693,14 +1696,31 @@ public class BwEarMojo extends AbstractBw5Mojo {
 
             BwFile bwf = processIndex.get(path);
             if (bwf == null) {
-                getLog().debug("Transitive: process not found: " + path);
+                BwFile caller = null;
+                for (BwFile r : referrers.getOrDefault(path, Collections.emptyList())) {
+                    if (callsProcess(r.file, path)) {
+                        caller = r;
+                        break;
+                    }
+                }
+                if (caller != null) {
+                    // buildear fails validation on such a call; the engine cannot run it either.
+                    getLog().warn("/" + normalizeBwPath(caller.relativePath) + " calls /" + path
+                        + ", which is neither in the project nor in any of its libraries"
+                        + " — it cannot run");
+                } else {
+                    getLog().debug("Transitive: process not found: " + path);
+                }
                 continue;
             }
 
             for (String ref : extractBwResourceRefs(bwf.file)) {
                 String norm = normalizeBwPath(ref);
                 if (norm.endsWith(".process")) {
-                    if (!visitedProcessPaths.contains(norm)) queue.add(norm);
+                    if (!visitedProcessPaths.contains(norm)) {
+                        referrers.computeIfAbsent(norm, k -> new ArrayList<>()).add(bwf);
+                        queue.add(norm);
+                    }
                 } else if (referencedResourcePaths.add(norm)) {
                     // Add same-base-name companion .xml (e.g. DocumentStore.xml for .sharedvariable).
                     // Kept as belt-and-suspenders for files that don't use initialValueRef.
@@ -1809,6 +1829,33 @@ public class BwEarMojo extends AbstractBw5Mojo {
         parFiles.addAll(parProcesses);
         sarFiles.clear();
         sarFiles.addAll(reachableResources);
+    }
+
+    /**
+     * Whether {@code file} calls the process at {@code processPath} — Call/Spawn Process
+     * {@code <processName>}, service-agent {@code opImpl}, REST binding {@code process} — as
+     * opposed to merely naming it, as an Engine Command's {@code <processDefinition>} does.
+     */
+    static boolean callsProcess(File file, String processPath) {
+        try {
+            Document doc = new SAXBuilder().build(file);
+            for (Element e : doc.getDescendants(Filters.element())) {
+                if ("processName".equals(e.getName())
+                        && processPath.equalsIgnoreCase(normalizeBwPath(e.getTextTrim()))) {
+                    return true;
+                }
+                for (String attr : new String[] {"opImpl", "process"}) {
+                    String value = e.getAttributeValue(attr);
+                    if (value != null && processPath.equalsIgnoreCase(normalizeBwPath(value))) {
+                        return true;
+                    }
+                }
+            }
+        } catch (org.jdom2.JDOMException | IOException e) {
+            // Unreadable: it was not traversed for references either.
+            return false;
+        }
+        return false;
     }
 
     private List<BwFile> buildReachableList(Set<String> visitedPaths, Map<String, BwFile> index) {
