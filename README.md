@@ -447,7 +447,7 @@ Assembles the BW5 projlib archive. Runs automatically during `mvn package` for `
 target/my-lib-1.0.0-SNAPSHOT.projlib
 ```
 
-The projlib is a ZIP archive containing all BW project files with a `library.manifest` entry containing Maven GAV metadata. When a `.libbuilder` descriptor is present, only the resources listed in it are included — matching TIBCO Designer's `buildlibrary` behaviour exactly.
+The projlib is a ZIP archive containing all BW project files with a `library.manifest` entry containing Maven GAV metadata. When a `.libbuilder` descriptor is present, the resources listed in it are included together with every project resource they reference (subprocesses, schemas, shared resources, transitively) and the project's custom XPath functions — the same project resources TIBCO Designer's `buildlibrary` packages.
 
 **Key parameters:**
 
@@ -785,7 +785,12 @@ Without a descriptor, all `.process` files in the project are included and names
 
 ## LibBuilder Descriptor Support
 
-For projlib projects, the plugin auto-detects the TIBCO Designer `.libbuilder` file under the `Library/` subdirectory. When found, only the resources listed in its `<resources>` element are included — matching `buildlibrary` output exactly.
+For projlib projects, the plugin auto-detects the TIBCO Designer `.libbuilder` file under the `Library/` subdirectory. When found, the resources listed in its `<resources>` element are included, plus what `buildlibrary` adds on its own:
+
+- every project resource they reference, transitively — called subprocesses, XSD/WSDL schemas (absolute, relative and namespace-only imports), shared resources and their own references;
+- every `.javaxpath` custom function, since mappings call those by prefix rather than by path.
+
+Listing only a library's entry process is therefore enough: a project importing the library finds the subprocesses that process calls. Resources of *other* libraries the listed ones use are not copied in (`buildlibrary` embeds them); the importing project imports those libraries too and resolves them through its own aliases.
 
 ```
 my-lib/

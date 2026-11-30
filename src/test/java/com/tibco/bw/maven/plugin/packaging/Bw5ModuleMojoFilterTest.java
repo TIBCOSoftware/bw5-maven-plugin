@@ -1,15 +1,25 @@
 package com.tibco.bw.maven.plugin.packaging;
 
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 
 import static org.junit.Assert.*;
 
 public class Bw5ModuleMojoFilterTest {
+
+    @Rule
+    public TemporaryFolder tmp = new TemporaryFolder();
 
     // -----------------------------------------------------------------------
     //  parentDir
@@ -133,5 +143,37 @@ public class Bw5ModuleMojoFilterTest {
         Set<String> prefixes = Bw5ModuleMojo.LibBuilderFilter.buildDirPrefixes(resources);
         assertTrue(Bw5ModuleMojo.LibBuilderFilter.shouldInclude("Common/MyProcess.process", "MyProcess.process", resources, prefixes));
         assertFalse(Bw5ModuleMojo.LibBuilderFilter.shouldInclude("Common/Unlisted.process", "Unlisted.process", resources, prefixes));
+    }
+
+    // -----------------------------------------------------------------------
+    //  includedResources — .libbuilder resources plus what they reference
+    // -----------------------------------------------------------------------
+
+    private static File write(File root, String path, String content) throws Exception {
+        File f = new File(root, path);
+        Files.createDirectories(f.getParentFile().toPath());
+        Files.write(f.toPath(), content.getBytes(StandardCharsets.UTF_8));
+        return f;
+    }
+
+    @Test
+    public void includedResourcesAddsCalledSubprocessesAndCustomFunctions() throws Exception {
+        File root = tmp.getRoot();
+        Map<String, File> files = new TreeMap<>();
+        files.put("Lib/Receive.process", write(root, "Lib/Receive.process",
+            "<pd:ProcessDefinition xmlns:pd=\"http://xmlns.tibco.com/bw/process/2003\">"
+            + "<pd:activity name=\"Call\"><config><processName>/Lib/Process.process</processName>"
+            + "</config></pd:activity></pd:ProcessDefinition>"));
+        files.put("Lib/Process.process", write(root, "Lib/Process.process",
+            "<pd:ProcessDefinition xmlns:pd=\"http://xmlns.tibco.com/bw/process/2003\"/>"));
+        files.put("Lib/Tester.process", write(root, "Lib/Tester.process",
+            "<pd:ProcessDefinition xmlns:pd=\"http://xmlns.tibco.com/bw/process/2003\"/>"));
+        files.put("Java/Fn.javaxpath", write(root, "Java/Fn.javaxpath", "<java-xpath/>"));
+
+        Set<String> included = Bw5ModuleMojo.LibBuilderFilter.includedResources(
+            Collections.singletonList("Lib/Receive.process"), files);
+
+        assertEquals(new HashSet<>(Arrays.asList(
+            "Lib/Receive.process", "Lib/Process.process", "Java/Fn.javaxpath")), included);
     }
 }

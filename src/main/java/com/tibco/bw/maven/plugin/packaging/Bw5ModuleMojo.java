@@ -167,17 +167,21 @@ public class Bw5ModuleMojo extends AbstractBw5Mojo {
     private void buildProjlib(File projlibFile, File srcDir,
             LibBuilderParser.LibBuilderDescriptor descriptor) throws Exception {
 
-        // Build the include set if we have a .libbuilder
+        Map<String, File> projectFiles = collectProjectFiles(srcDir);
+
+        // Build the include set if we have a .libbuilder: the listed resources plus
+        // everything they reference within the project, as buildlibrary does.
         Set<String> includedResources = null;
         Set<String> includedDirPrefixes = null;
         if (descriptor != null && descriptor.hasExplicitResourceList()) {
-            includedResources = new HashSet<>(descriptor.resources);
+            includedResources = LibBuilderFilter.includedResources(descriptor.resources, projectFiles);
+            int added = includedResources.size() - new HashSet<>(descriptor.resources).size();
+            if (added > 0) {
+                getLog().info("Including " + added
+                    + " resource(s) referenced by the .libbuilder resources");
+            }
             includedDirPrefixes = LibBuilderFilter.buildDirPrefixes(includedResources);
         }
-
-        final Set<String> finalResources = includedResources;
-        final Set<String> finalDirPrefixes = includedDirPrefixes;
-        final Set<String> foundResources = (finalResources != null) ? new HashSet<>() : null;
 
         try (ZipOutputStream zos = new ZipOutputStream(Files.newOutputStream(projlibFile.toPath()))) {
             zos.setLevel(Deflater.DEFAULT_COMPRESSION);
@@ -185,50 +189,14 @@ public class Bw5ModuleMojo extends AbstractBw5Mojo {
             // Add /library.manifest (always first, with leading / matching Designer convention)
             addManifest(zos);
 
-            // Walk and add BW project files
-            Path srcPath = srcDir.toPath();
-            Files.walkFileTree(srcPath, new SimpleFileVisitor<Path>() {
-                @Override
-                public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
-                    Path fileNamePath = dir.getFileName();
-                    if (fileNamePath == null) {
-                        return FileVisitResult.CONTINUE;
-                    }
-                    String name = fileNamePath.toString();
-                    if (EXCLUDED_NAMES.contains(name)) {
-                        return FileVisitResult.SKIP_SUBTREE;
-                    }
-                    // Skip the Library/ folder itself (it only contains the .libbuilder descriptor)
-                    Path parent = dir.getParent();
-                    if ("Library".equals(name) && parent != null && parent.equals(srcPath)) {
-                        return FileVisitResult.SKIP_SUBTREE;
-                    }
-                    return FileVisitResult.CONTINUE;
+            for (Map.Entry<String, File> entry : projectFiles.entrySet()) {
+                String relativePath = entry.getKey();
+                File file = entry.getValue();
+                if (LibBuilderFilter.shouldInclude(relativePath, file.getName(),
+                        includedResources, includedDirPrefixes)) {
+                    addToZip(zos, relativePath, file);
                 }
-
-                @Override
-                public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
-                    Path fileNamePath = file.getFileName();
-                    if (fileNamePath == null) {
-                        return FileVisitResult.CONTINUE;
-                    }
-                    String name = fileNamePath.toString();
-                    if (EXCLUDED_NAMES.contains(name)) {
-                        return FileVisitResult.CONTINUE;
-                    }
-
-                    String relativePath = srcPath.relativize(file).toString()
-                        .replace(File.separatorChar, '/');
-
-                    if (LibBuilderFilter.shouldInclude(relativePath, name, finalResources, finalDirPrefixes)) {
-                        addToZip(zos, relativePath, file.toFile());
-                        if (foundResources != null && finalResources.contains(relativePath)) {
-                            foundResources.add(relativePath);
-                        }
-                    }
-                    return FileVisitResult.CONTINUE;
-                }
-            });
+            }
 
             // Add compiled Java classes if any
             if (javaClassesDirectory.exists()) {
@@ -246,14 +214,53 @@ public class Bw5ModuleMojo extends AbstractBw5Mojo {
         }
 
         // Warn about resources declared in .libbuilder but not found on disk
-        if (foundResources != null) {
-            for (String resource : finalResources) {
-                if (!foundResources.contains(resource)) {
+        if (includedResources != null) {
+            for (String resource : descriptor.resources) {
+                if (!projectFiles.containsKey(resource)) {
                     getLog().warn(".libbuilder declares resource not found on disk: " + resource
                         + " — it will be missing from the projlib");
                 }
             }
         }
+    }
+
+    /**
+     * BW project files under {@code srcDir}, keyed by their path relative to it, minus the
+     * standard exclusions and the root {@code Library/} folder (it only holds the
+     * {@code .libbuilder} descriptor).
+     */
+    private static Map<String, File> collectProjectFiles(File srcDir) throws IOException {
+        Map<String, File> files = new TreeMap<>();
+        Path srcPath = srcDir.toPath();
+        Files.walkFileTree(srcPath, new SimpleFileVisitor<Path>() {
+            @Override
+            public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
+                Path fileNamePath = dir.getFileName();
+                if (fileNamePath == null) {
+                    return FileVisitResult.CONTINUE;
+                }
+                String name = fileNamePath.toString();
+                if (EXCLUDED_NAMES.contains(name)) {
+                    return FileVisitResult.SKIP_SUBTREE;
+                }
+                Path parent = dir.getParent();
+                if ("Library".equals(name) && parent != null && parent.equals(srcPath)) {
+                    return FileVisitResult.SKIP_SUBTREE;
+                }
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+                Path fileNamePath = file.getFileName();
+                if (fileNamePath != null && !EXCLUDED_NAMES.contains(fileNamePath.toString())) {
+                    files.put(srcPath.relativize(file).toString().replace(File.separatorChar, '/'),
+                        file.toFile());
+                }
+                return FileVisitResult.CONTINUE;
+            }
+        });
+        return files;
     }
 
     /**
@@ -276,7 +283,7 @@ public class Bw5ModuleMojo extends AbstractBw5Mojo {
          *   <li>{@code .folder} files — included only if their parent directory contains
          *       at least one resource from the explicit list (root .folder included when
          *       any root-level resource is listed)</li>
-         *   <li>All other files — included only if explicitly listed in {@code resources}</li>
+         *   <li>All other files — included only if in {@code includedResources} (listed or referenced)</li>
          * </ul>
          */
         static boolean shouldInclude(String relativePath, String fileName,
@@ -292,6 +299,22 @@ public class Bw5ModuleMojo extends AbstractBw5Mojo {
                 return includedDirPrefixes.contains(parentDir(relativePath));
             }
             return includedResources.contains(relativePath);
+        }
+
+        /**
+         * The resources a {@code .libbuilder} projlib contains: the listed ones plus every
+         * project resource they reference, transitively, as {@code buildlibrary} does. Custom
+         * XPath functions ({@code .javaxpath}) are always added — mappings call them by
+         * prefix, never by path.
+         */
+        static Set<String> includedResources(List<String> listed, Map<String, File> projectFiles) {
+            List<String> roots = new ArrayList<>(listed);
+            for (String path : projectFiles.keySet()) {
+                if (path.toLowerCase(Locale.ROOT).endsWith(".javaxpath")) roots.add(path);
+            }
+            Set<String> included = new HashSet<>(listed);
+            included.addAll(new ProjlibClosure(projectFiles).resolve(roots));
+            return included;
         }
 
         /**

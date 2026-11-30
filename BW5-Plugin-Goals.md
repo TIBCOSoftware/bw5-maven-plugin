@@ -150,7 +150,7 @@ Packages a BW5 library project as a `.projlib` (Project Library) file. A projlib
 | Parameter | Maven property | Default | Description |
 |---|---|---|---|
 | `bwProjectPath` | `bw5.bwProjectPath` | `${basedir}` | Root directory of the BW5 sources |
-| `libBuilderFile` | `bw5.libBuilderFile` | _(auto-detected)_ | Path to the `.libbuilder` descriptor. When present, only the resources that TIBCO Designer would include are packaged |
+| `libBuilderFile` | `bw5.libBuilderFile` | _(auto-detected)_ | Path to the `.libbuilder` descriptor. When present, its resources plus the project resources they reference (transitively) and any `.javaxpath` functions are packaged, as `buildlibrary` does |
 | `skip` | `bw5.skip` | `false` | If `true`, skips the goal entirely |
 
 ### Examples
