@@ -118,6 +118,30 @@ public class BwEarMojo extends AbstractBw5Mojo {
     private boolean generateValuesYaml;
 
     /**
+     * Generate a values file for the {@code bw5-app} Helm chart of BW5 Containers
+     * ({@code <finalName>-values-standalone.yaml}), for standalone Kubernetes deployments:
+     * {@code appConfig} plus the global variables as flat {@code appProps} / {@code appSecrets}.
+     * Set to {@code false} to skip this file.
+     */
+    @Parameter(defaultValue = "true", property = "bw5.generateStandaloneValuesYaml")
+    private boolean generateStandaloneValuesYaml;
+
+    /**
+     * Application image repository written to {@code image.repository} of the
+     * {@code -values-standalone.yaml}, e.g. {@code registry.example.com/apps/my-app}. When not
+     * set, a placeholder flagged for change is written.
+     */
+    @Parameter(property = "bw5.image.repository")
+    private String imageRepository;
+
+    /**
+     * Application image tag written to {@code image.tag} of the {@code -values-standalone.yaml}.
+     * Defaults to the project version.
+     */
+    @Parameter(property = "bw5.image.tag")
+    private String imageTag;
+
+    /**
      * Generate a flat {@code -services.properties} deployment configuration file alongside the EAR.
      * This is the {@code <services>} section (bindings, processes, runtime/engine properties) of the
      * {@code -deploy.xml} in AppManage {@code key=value} form. Set to {@code false} to skip it.
@@ -135,12 +159,12 @@ public class BwEarMojo extends AbstractBw5Mojo {
 
     /**
      * When {@code true}, only the EAR is assembled — no deployment configuration
-     * files ({@code -deploy.xml}, {@code -deploy.properties}, {@code values.yaml})
-     * are generated.
+     * files ({@code -deploy.xml}, {@code -deploy.properties}, {@code -values.yaml},
+     * {@code -values-standalone.yaml}, {@code -services.properties}) are generated.
      *
-     * <p>Equivalent to setting {@code generateDeployXml=false},
-     * {@code generateProperties=false}, and {@code generateValuesYaml=false}
-     * in a single flag.</p>
+     * <p>Equivalent to setting {@code generateDeployXml}, {@code generateProperties},
+     * {@code generateValuesYaml}, {@code generateStandaloneValuesYaml} and
+     * {@code generateServicesProperties} to {@code false} in a single flag.</p>
      *
      * <pre>mvn package -Dbw5.earOnly=true</pre>
      */
@@ -895,7 +919,8 @@ public class BwEarMojo extends AbstractBw5Mojo {
             throws MojoExecutionException {
 
         if (earOnly || (!generateDeployXml && !generateProperties
-                && !generateValuesYaml && !generateServicesProperties)) {
+                && !generateValuesYaml && !generateStandaloneValuesYaml
+                && !generateServicesProperties)) {
             return;
         }
 
@@ -938,8 +963,23 @@ public class BwEarMojo extends AbstractBw5Mojo {
                 gen.generateValuesYaml(out, appName, appVersion, globalVars);
                 getLog().info("Generated values.yaml: " + out.getName());
             }
+            if (generateStandaloneValuesYaml) {
+                File out = new File(targetDir, finalName + "-values-standalone.yaml");
+                List<String> skipped = gen.generateStandaloneValuesYaml(out, appName, appVersion,
+                        adapterModels != null && !adapterModels.isEmpty(),
+                        imageRepository, imageTag, globalVars);
+                getLog().info("Generated standalone : " + out.getName());
+                warnSkippedStandaloneKeys(skipped, out);
+            }
         } catch (IOException e) {
             throw new MojoExecutionException("Failed to generate deployment config files: " + e.getMessage(), e);
+        }
+    }
+
+    private void warnSkippedStandaloneKeys(List<String> skipped, File out) {
+        for (String name : skipped) {
+            getLog().warn("Global variable '" + name + "' is not a valid ConfigMap key once"
+                    + " encoded; left commented out in " + out.getName());
         }
     }
 

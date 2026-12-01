@@ -749,4 +749,126 @@ public class DeploymentConfigGeneratorTest {
         assertTrue(xml.contains("<bw name=\"MyApp-LB.par\">"));
         assertFalse(xml, xml.contains("<NVPairs name=\"Runtime Variables\">"));
     }
+
+    // -----------------------------------------------------------------------
+    //  -values-standalone.yaml — bw5-app chart of BW5 Containers
+    // -----------------------------------------------------------------------
+
+    private String readStandalone(Boolean adapterApp, List<SubstVarParser.GlobalVariable> vars,
+            List<String> skipped) throws Exception {
+        File out = tmp.newFile("MyApp-values-standalone.yaml");
+        skipped.addAll(new DeploymentConfigGenerator()
+            .generateStandaloneValuesYaml(out, "MyApp", "1.0.0", adapterApp, null, null, vars));
+        return new String(Files.readAllBytes(out.toPath()), StandardCharsets.UTF_8);
+    }
+
+    private SubstVarParser.GlobalVariable gvIn(String file, String name, String value, String type) {
+        SubstVarParser.GlobalVariable v = gv(name, value, type, false);
+        v.substVarFile = file;
+        return v;
+    }
+
+    /** Lines that are not comments or blank: what the chart actually reads. */
+    private static List<String> yamlLines(String yaml) {
+        List<String> lines = new ArrayList<>();
+        for (String l : yaml.split("\n")) {
+            if (!l.trim().isEmpty() && !l.trim().startsWith("#")) lines.add(l);
+        }
+        return lines;
+    }
+
+    @Test
+    public void standaloneValuesAreFlatMapsUnderTheChartKeysOnly() throws Exception {
+        List<SubstVarParser.GlobalVariable> vars = Arrays.asList(
+            gvIn("defaultVars.substvar", "Port", "8080", "Integer"),
+            gvIn("JMS.substvar", "Connections/JMS/Host", "jms-01", "String"),
+            gvIn("JMS.substvar", "Connections/JMS/Password", "#!abc", "Password"));
+        String yaml = readStandalone(Boolean.FALSE, vars, new ArrayList<>());
+
+        // The chart's schema rejects unknown top-level keys and non-scalar appProps values,
+        // so the -values.yaml nesting under the substvar file is not allowed here.
+        assertEquals(Arrays.asList(
+            "image:",
+            "  repository: \"registry.example.com/apps/myapp\"",
+            "  tag: \"1.0.0\"",
+            "appConfig:",
+            "  appName: \"MyApp\"",
+            "  appVersion: \"1.0.0\"",
+            "  adapterApp: false",
+            "appProps:",
+            "  Connections__SlAsH__JMS__SlAsH__Host: \"jms-01\"",
+            "  Port: \"8080\"",
+            "appSecrets:",
+            "  Connections__SlAsH__JMS__SlAsH__Password: \"#!abc\""), yamlLines(yaml));
+        assertTrue("substvar file kept as a comment", yaml.contains("  # JMS.substvar\n"));
+    }
+
+    @Test
+    public void standaloneImageIsAPlaceholderFlaggedForChangeUntilSet() throws Exception {
+        String dflt = readStandalone(Boolean.FALSE, new ArrayList<>(), new ArrayList<>());
+        assertTrue(dflt, dflt.contains("  # CHANGE ME: placeholder, replace with the registry/"
+            + "repository of your image\n  repository: \"registry.example.com/apps/myapp\"\n"
+            + "  tag: \"1.0.0\"\n"));
+
+        File out = tmp.newFile("set-values-standalone.yaml");
+        new DeploymentConfigGenerator().generateStandaloneValuesYaml(out, "MyApp", "1.0.0",
+            Boolean.FALSE, " reg.acme.io/team/my-app ", "2.3.1-b7", new ArrayList<>());
+        String set = new String(Files.readAllBytes(out.toPath()), StandardCharsets.UTF_8);
+        assertTrue(set, set.contains("\nimage:\n  repository: \"reg.acme.io/team/my-app\"\n"
+            + "  tag: \"2.3.1-b7\"\n"));
+        assertFalse(set.contains("CHANGE ME"));
+    }
+
+    /** The container sets the deployment and domain names itself; AppManage never exports them. */
+    @Test
+    public void standaloneLeavesOutTheRuntimeAssignedVariables() throws Exception {
+        String yaml = readStandalone(Boolean.FALSE, Arrays.asList(
+            gvIn("defaultVars.substvar", "Deployment", "MyApp", "String"),
+            gvIn("defaultVars.substvar", "Domain", "domain", "String"),
+            gvIn("defaultVars.substvar", "RvService", "7500", "String")), new ArrayList<>());
+        List<String> lines = yamlLines(yaml);
+        assertTrue(lines.contains("  RvService: \"7500\""));
+        assertFalse(yaml, yaml.contains("Deployment:"));
+        assertFalse(yaml, yaml.contains("Domain:"));
+    }
+
+    @Test
+    public void standaloneAdapterAppFollowsTheEarAndIsLeftToTheChartWhenUnknown() throws Exception {
+        assertTrue(readStandalone(Boolean.TRUE, new ArrayList<>(), new ArrayList<>())
+            .contains("\n  adapterApp: true\n"));
+        tmp.delete();
+        tmp.create();
+        String unknown = readStandalone(null, new ArrayList<>(), new ArrayList<>());
+        assertTrue(unknown.contains("\n  # adapterApp: false\n"));
+        assertFalse(yamlLines(unknown).toString(), yamlLines(unknown).toString().contains("adapterApp"));
+        assertTrue(unknown.contains("\nappProps: {}\n"));
+        assertTrue(unknown.contains("\nappSecrets: {}\n"));
+    }
+
+    /**
+     * A key Kubernetes rejects as a ConfigMap key would make the whole release fail to install,
+     * so it is commented out and reported rather than written.
+     */
+    @Test
+    public void standaloneCommentsOutKeysThatAreNotValidConfigMapKeys() throws Exception {
+        List<String> skipped = new ArrayList<>();
+        String yaml = readStandalone(Boolean.FALSE, Arrays.asList(
+            gvIn("defaultVars.substvar", "My Folder/Host Name", "h", "String"),
+            gvIn("defaultVars.substvar", "Secret Key", "s", "Password")), skipped);
+
+        assertEquals(Arrays.asList("My Folder/Host Name", "Secret Key"), skipped);
+        assertTrue(yaml.contains("  # \"My Folder__SlAsH__Host Name\": \"h\"\n"));
+        // nothing valid left: an empty mapping, never a bare "appProps:" (null)
+        assertTrue(yaml.contains("\nappProps: {}\n"));
+        assertTrue(yaml.contains("\nappSecrets: {}\n"));
+    }
+
+    @Test
+    public void standaloneEscapesValuesAndKeepsDescriptionsOnOneLine() throws Exception {
+        SubstVarParser.GlobalVariable v = gvIn("defaultVars.substvar", "Query",
+            "a \"b\" \\ c\nd", "String");
+        v.description = "first\nsecond";
+        String yaml = readStandalone(Boolean.FALSE, Arrays.asList(v), new ArrayList<>());
+        assertTrue(yaml, yaml.contains("  # first second\n  Query: \"a \\\"b\\\" \\\\ c\\nd\"\n"));
+    }
 }

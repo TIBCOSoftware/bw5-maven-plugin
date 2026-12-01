@@ -12,6 +12,9 @@ import org.apache.maven.plugins.annotations.Parameter;
 import org.apache.maven.plugins.annotations.ResolutionScope;
 
 import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
 import java.util.*;
 
 /**
@@ -45,7 +48,9 @@ import java.util.*;
  * <ul>
  *   <li>{@code <finalName>-deploy.xml} — AppManage XML</li>
  *   <li>{@code <finalName>-deploy.properties} — flat key=value</li>
- *   <li>{@code values.yaml} — Helm override values</li>
+ *   <li>{@code <finalName>-values.yaml} — Helm override values (BW5 Platform)</li>
+ *   <li>{@code <finalName>-values-standalone.yaml} — values for the {@code bw5-app} chart of
+ *       BW5 Containers</li>
  * </ul>
  *
  * <p>Optionally, the merged values can be written back into the source
@@ -134,6 +139,30 @@ public class ConfigureMojo extends AbstractBw5Mojo {
      */
     @Parameter(defaultValue = "true", property = "bw5.deployConfig.generateValuesYaml")
     private boolean generateValuesYaml;
+
+    /**
+     * Generate the values file for the {@code bw5-app} Helm chart of BW5 Containers
+     * ({@code <finalName>-values-standalone.yaml}) with the merged values. Its
+     * {@code appConfig.adapterApp} comes from the {@code -services.properties} of a prior
+     * {@code bw5:bwear} run; without one it is left commented out.
+     */
+    @Parameter(defaultValue = "true", property = "bw5.deployConfig.generateStandaloneValuesYaml")
+    private boolean generateStandaloneValuesYaml;
+
+    /**
+     * Application image repository written to {@code image.repository} of the
+     * {@code -values-standalone.yaml}, e.g. {@code registry.example.com/apps/my-app}. When not
+     * set, a placeholder flagged for change is written.
+     */
+    @Parameter(property = "bw5.image.repository")
+    private String imageRepository;
+
+    /**
+     * Application image tag written to {@code image.tag} of the {@code -values-standalone.yaml}.
+     * Defaults to the project version.
+     */
+    @Parameter(property = "bw5.image.tag")
+    private String imageTag;
 
     /**
      * Path to a Java {@code .properties} file with <em>service</em> overrides
@@ -260,7 +289,10 @@ public class ConfigureMojo extends AbstractBw5Mojo {
     private void generateConfigs(List<SubstVarParser.GlobalVariable> vars)
             throws MojoExecutionException {
 
-        if (!generateDeployXml && !generateProperties && !generateValuesYaml) return;
+        if (!generateDeployXml && !generateProperties && !generateValuesYaml
+                && !generateStandaloneValuesYaml) {
+            return;
+        }
 
         String finalName  = project.getBuild().getFinalName();
         String appName    = project.getArtifactId();
@@ -293,12 +325,43 @@ public class ConfigureMojo extends AbstractBw5Mojo {
                 gen.generateValuesYaml(out, appName, appVersion, vars);
                 getLog().info("Generated values.yaml   : " + out.getName());
             }
+            if (generateStandaloneValuesYaml) {
+                File out = new File(targetDir, finalName + "-values-standalone.yaml");
+                List<String> skipped = gen.generateStandaloneValuesYaml(out, appName, appVersion,
+                        shipsAdapterArchive(new File(targetDir, finalName + "-services.properties"))
+                                .orElse(null),
+                        imageRepository, imageTag, vars);
+                getLog().info("Generated standalone    : " + out.getName());
+                for (String name : skipped) {
+                    getLog().warn("Global variable '" + name + "' is not a valid ConfigMap key once"
+                            + " encoded; left commented out in " + out.getName());
+                }
+            }
             remergeServiceProperties(gen, targetDir, finalName, appName, appVersion);
         } catch (MojoExecutionException e) {
             throw e;
         } catch (Exception e) {
             throw new MojoExecutionException("Failed to generate config files: " + e.getMessage(), e);
         }
+    }
+
+    /**
+     * Whether the EAR built by {@code bw5:bwear} ships an adapter archive, read from its
+     * {@code -services.properties}: every AAR has {@code adapter[<aar>]/...} keys there.
+     * Empty when that file is absent or unreadable, as nothing else here tells.
+     */
+    static Optional<Boolean> shipsAdapterArchive(File servicesProperties) {
+        if (!servicesProperties.isFile()) return Optional.empty();
+        Properties p = new Properties();
+        try (InputStream in = Files.newInputStream(servicesProperties.toPath())) {
+            p.load(in);
+        } catch (IOException e) {
+            return Optional.empty();
+        }
+        for (String key : p.stringPropertyNames()) {
+            if (key.startsWith("adapter[")) return Optional.of(Boolean.TRUE);
+        }
+        return Optional.of(Boolean.FALSE);
     }
 
     /**

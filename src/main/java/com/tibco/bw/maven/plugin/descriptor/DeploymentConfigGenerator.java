@@ -1108,6 +1108,152 @@ public class DeploymentConfigGenerator {
     }
 
     /**
+     * Generates a values file for the {@code bw5-app} Helm chart of BW5 Containers, the
+     * standalone (non-Platform) deployment.
+     *
+     * <p>That chart takes {@code appProps} and {@code appSecrets} as flat maps of scalars, each
+     * key becoming an environment variable through a ConfigMap or Secret, and its schema rejects
+     * any top-level key it does not define. So unlike {@link #generateValuesYaml} the variables
+     * are not nested under their {@code .substvar} file (the file only shows as a comment),
+     * and only {@code image}, {@code appConfig}, {@code appProps} and {@code appSecrets} are
+     * written; everything else stays with the chart defaults or the deployer's own values file.</p>
+     *
+     * <p>The image is always written, so the file installs as it is and shows what to change:
+     * without a repository a placeholder ({@value #PLACEHOLDER_REGISTRY}{@code <appName>}) is
+     * written and flagged for change; without a tag, the application version.</p>
+     *
+     * <p>{@code Deployment} and {@code Domain} are left out: the container sets them itself
+     * ({@code tibco.deployment} from {@code appConfig.appName}, {@code tibco.domain}
+     * {@code BW5Container}), just as AppManage never exports them.</p>
+     *
+     * <p>Keys use the same encoding as {@link #generateValuesYaml}. A key that is still not a
+     * valid ConfigMap key after encoding (a space, for instance) would make the release fail to
+     * install, so it is written commented out and returned, for the caller to report.</p>
+     *
+     * @param outputFile  target file (e.g. {@code target/<finalName>-values-standalone.yaml})
+     * @param appName     application name ({@code appConfig.appName})
+     * @param appVersion  application version ({@code appConfig.appVersion})
+     * @param adapterApp  whether the EAR ships an adapter archive ({@code appConfig.adapterApp});
+     *                    {@code null} when not known, which leaves it to the chart default
+     * @param imageRepository application image repository ({@code image.repository});
+     *                    {@code null} or empty for the placeholder
+     * @param imageTag    application image tag ({@code image.tag}); {@code null} or empty for
+     *                    {@code appVersion}
+     * @param globalVars  global variables parsed from {@code .substvar} files
+     * @return the names of the variables left commented out, in file order
+     */
+    public List<String> generateStandaloneValuesYaml(
+            File outputFile,
+            String appName,
+            String appVersion,
+            Boolean adapterApp,
+            String imageRepository,
+            String imageTag,
+            List<SubstVarParser.GlobalVariable> globalVars) throws IOException {
+
+        String givenRepository = imageRepository == null ? "" : imageRepository.trim();
+        String givenTag = imageTag == null ? "" : imageTag.trim();
+        boolean placeholder = givenRepository.isEmpty();
+        String repository = placeholder
+                ? PLACEHOLDER_REGISTRY + appName.toLowerCase(Locale.ROOT) : givenRepository;
+        String tag = givenTag.isEmpty() ? appVersion : givenTag;
+
+        List<SubstVarParser.GlobalVariable> appVars = new ArrayList<>();
+        for (SubstVarParser.GlobalVariable v : globalVars) {
+            if (!RUNTIME_ASSIGNED_GLOBALS.contains(v.name)) appVars.add(v);
+        }
+        Map<String, List<SubstVarParser.GlobalVariable>> props   = groupByFile(appVars, false);
+        Map<String, List<SubstVarParser.GlobalVariable>> secrets = groupByFile(appVars, true);
+        String file = outputFile.getName();
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("# BW5 Containers Deployment Values — bw5-app chart (standalone)\n");
+        sb.append("# Application : ").append(appName).append("\n");
+        sb.append("# Version     : ").append(appVersion).append("\n");
+        sb.append("# Generated   : ").append(timestamp()).append("\n");
+        sb.append("# Tool        : bw5-maven-plugin\n");
+        sb.append("#\n");
+        sb.append("# Pass this file to the bw5-app Helm chart of BW5 Containers:\n");
+        sb.append("#   helm install ").append(appName.toLowerCase(Locale.ROOT))
+          .append(" <bw5-containers>/charts/bw5-app -f ").append(file).append("\n");
+        sb.append("#\n");
+        sb.append("# appProps  : non-password global variables (ConfigMap, as env vars)\n");
+        sb.append("# appSecrets: password global variables (Secret; set values before deployment)\n");
+        sb.append("\n");
+
+        sb.append("# Application image, built FROM the bw5-base image of BW5 Containers.\n");
+        sb.append("# Set at build time with -Dbw5.image.repository / -Dbw5.image.tag, or at\n");
+        sb.append("# install time with --set image.repository=... --set image.tag=...\n");
+        sb.append("image:\n");
+        if (placeholder) {
+            sb.append("  # CHANGE ME: placeholder, replace with the registry/repository of your image\n");
+        }
+        sb.append("  repository: \"").append(yamlEscape(repository)).append("\"\n");
+        sb.append("  tag: \"").append(yamlEscape(tag)).append("\"\n");
+        sb.append("\n");
+
+        sb.append("appConfig:\n");
+        sb.append("  appName: \"").append(yamlEscape(appName)).append("\"\n");
+        sb.append("  appVersion: \"").append(yamlEscape(appVersion)).append("\"\n");
+        if (adapterApp != null) {
+            sb.append("  # true when the EAR ships an adapter archive (.aar)\n");
+            sb.append("  adapterApp: ").append(adapterApp).append("\n");
+        } else {
+            sb.append("  # set to true when the EAR ships an adapter archive (.aar)\n");
+            sb.append("  # adapterApp: false\n");
+        }
+        sb.append("\n");
+
+        List<String> skipped = new ArrayList<>();
+        appendFlatYamlSection(sb, "appProps", props, skipped);
+        sb.append("\n");
+        appendFlatYamlSection(sb, "appSecrets", secrets, skipped);
+
+        write(outputFile, sb.toString());
+        return skipped;
+    }
+
+    /** Registry/path of the placeholder image repository; the application name is appended. */
+    public static final String PLACEHOLDER_REGISTRY = "registry.example.com/apps/";
+
+    /** Valid ConfigMap / Secret data key, as Kubernetes checks it. */
+    private static final Pattern CONFIG_MAP_KEY = Pattern.compile("[-._a-zA-Z0-9]+");
+
+    private void appendFlatYamlSection(StringBuilder sb, String sectionName,
+            Map<String, List<SubstVarParser.GlobalVariable>> grouped, List<String> skipped) {
+
+        sb.append(sectionName).append(":");
+        if (grouped.isEmpty()) {
+            sb.append(" {}\n");
+            return;
+        }
+        StringBuilder body = new StringBuilder();
+        boolean anyKey = false;
+        for (Map.Entry<String, List<SubstVarParser.GlobalVariable>> entry : grouped.entrySet()) {
+            body.append("  # ").append(entry.getKey()).append("\n");
+            for (SubstVarParser.GlobalVariable var : entry.getValue()) {
+                if (var.description != null && !var.description.isEmpty()) {
+                    body.append("  # ").append(var.description.replace("\r", " ").replace("\n", " "))
+                        .append("\n");
+                }
+                String key = bwAppPropsKey(var.name);
+                String line = yamlQuoteKey(key) + ": \""
+                        + yamlEscape(var.value != null ? var.value : "") + "\"";
+                if (CONFIG_MAP_KEY.matcher(key).matches()) {
+                    body.append("  ").append(line).append("\n");
+                    anyKey = true;
+                } else {
+                    body.append("  # not a valid ConfigMap key, set it another way:\n");
+                    body.append("  # ").append(line).append("\n");
+                    skipped.add(var.name);
+                }
+            }
+        }
+        // Every variable commented out: an empty mapping, so the chart still gets a map.
+        sb.append(anyKey ? "\n" : " {}\n").append(body);
+    }
+
+    /**
      * Groups variables by their substvar file name, keeping only password or
      * non-password variables depending on the {@code passwordOnly} flag.
      * Files and variables within each file are sorted alphabetically.

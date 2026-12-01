@@ -64,7 +64,8 @@ mvn package   # → target/my-bw5-app-1.0.0-SNAPSHOT.ear
               #   target/my-bw5-app-1.0.0-SNAPSHOT-deploy.xml
               #   target/my-bw5-app-1.0.0-SNAPSHOT-deploy.properties
               #   target/my-bw5-app-1.0.0-SNAPSHOT-services.properties
-              #   target/values.yaml
+              #   target/my-bw5-app-1.0.0-SNAPSHOT-values.yaml
+              #   target/my-bw5-app-1.0.0-SNAPSHOT-values-standalone.yaml
 mvn install   # → local Maven repository
 mvn deploy    # → remote repository (Nexus/Artifactory)
 ```
@@ -286,7 +287,25 @@ target/
 ├── my-app-1.0.0-SNAPSHOT-deploy.xml  ← AppManage XML (global vars + repoInstances + services)
 ├── my-app-1.0.0-SNAPSHOT-deploy.properties     ← Flat key=value (global variables)
 ├── my-app-1.0.0-SNAPSHOT-services.properties   ← Flat key=value (bindings/processes)
-└── values.yaml                        ← Helm values for Kubernetes deployments
+├── my-app-1.0.0-SNAPSHOT-values.yaml            ← Helm values for BW5 Platform (Kubernetes)
+└── my-app-1.0.0-SNAPSHOT-values-standalone.yaml ← Helm values for the bw5-app chart (BW5 Containers)
+```
+
+The `-values-standalone.yaml` is a values file for the `bw5-app` chart of BW5 Containers
+(standalone Kubernetes deployment). That chart's schema only accepts its own keys, so it holds
+`appConfig` (`appName`, `appVersion`, and `adapterApp` set from whether the EAR ships an adapter
+archive) plus the global variables as flat `appProps` (ConfigMap) and `appSecrets` (Secret, for
+password variables), with the same key encoding as `-values.yaml` (`/` → `__SlAsH__`, …).
+`Deployment` and `Domain` are left out, as the container sets them. A variable whose encoded name
+is still not a valid ConfigMap key (a space, for instance) is written commented out, with a
+warning. It also holds the application `image`: `repository` comes from `bw5.image.repository`
+and, when that is not set, is the placeholder `registry.example.com/apps/<artifactId>`, flagged
+`CHANGE ME`; `tag` comes from `bw5.image.tag`, else the project version. Both properties work for
+`bwear` and `deploy-config`, and `--set image.repository=...` still overrides them at install time:
+
+```bash
+mvn package -Dbw5.image.repository=registry.example.com/apps/my-app -Dbw5.image.tag=1.0.0
+helm install my-app <bw5-containers>/charts/bw5-app -f target/my-app-1.0.0-SNAPSHOT-values-standalone.yaml
 ```
 
 The `-deploy.xml` is written in the native AppManage format (`appmanage -exportConfig` /
@@ -337,7 +356,10 @@ my-app-1.0.0-SNAPSHOT.ear
 | `generateDeployXml` | `bw5.generateDeployXml` | `true` | Generate `-deploy.xml` (AppManage global vars + repoInstances + services) |
 | `generateProperties` | `bw5.generateProperties` | `true` | Generate `-deploy.properties` (global variables) |
 | `generateServicesProperties` | `bw5.generateServicesProperties` | `true` | Generate `-services.properties` (bindings/processes) |
-| `generateValuesYaml` | `bw5.generateValuesYaml` | `true` | Generate `values.yaml` |
+| `generateValuesYaml` | `bw5.generateValuesYaml` | `true` | Generate `-values.yaml` (BW5 Platform) |
+| `generateStandaloneValuesYaml` | `bw5.generateStandaloneValuesYaml` | `true` | Generate `-values-standalone.yaml` (`bw5-app` chart of BW5 Containers) |
+| `imageRepository` | `bw5.image.repository` | _(placeholder)_ | `image.repository` of `-values-standalone.yaml`; unset, `registry.example.com/apps/<artifactId>` flagged `CHANGE ME` |
+| `imageTag` | `bw5.image.tag` | _(project version)_ | `image.tag` of `-values-standalone.yaml` |
 | `archiveDescriptorFile` | `bw5.archiveDescriptorFile` | _(auto-detected)_ | TIBCO `.archive` descriptor. When not set, the plugin scans the project **recursively** for a `*.archive` file (typically under `Deployment/`), skipping `target/`, `.git`, `.svn` |
 | `servicePropertiesFile` | `bw5.deployConfig.servicePropertiesFile` | — | Per-project service overrides (`bw[<par>]/...` keys) merged into `-services.properties`. Takes precedence over `globalServicePropertiesFile` (unless `projectPropertiesPrecedence=false`). Also honours `bw5.service.*` |
 | `globalServicePropertiesFile` | `bw5.deployConfig.globalServicePropertiesFile` | — | Common/shared service overrides (`bw[<par>]/...` keys) merged at a lower priority than `servicePropertiesFile`. Mirrors the two-level model of `globalPropertiesFile`/`projectPropertiesFile` for service properties |
@@ -710,7 +732,7 @@ The plugin implements a **two-level property override model** for environment-sp
 4. Project properties file (`bw5.deployConfig.projectPropertiesFile`)
 5. Maven properties prefixed `bw5.project.*`
 
-This model covers **global variables** (the `-deploy.xml` / `-deploy.properties` / `values.yaml`).
+This model covers **global variables** (the `-deploy.xml` / `-deploy.properties` / `-values.yaml` / `-values-standalone.yaml`).
 The **service** configuration (`-services.properties`, i.e. bindings/processes) has the **same**
 two-level model, applied on top of the generated defaults:
 
@@ -900,6 +922,7 @@ Reports are written to `target/dependency-check-report.html` and `.json`. The bu
         <generateProperties>true</generateProperties>
         <generateServicesProperties>true</generateServicesProperties>
         <generateValuesYaml>true</generateValuesYaml>
+        <generateStandaloneValuesYaml>true</generateStandaloneValuesYaml>
 
         <!-- Property override files (optional) -->
         <!-- <globalPropertiesFile>${project.basedir}/../config/global.properties</globalPropertiesFile> -->
@@ -924,7 +947,8 @@ Reports are written to `target/dependency-check-report.html` and `.json`. The bu
 |------|-------------|
 | `-Dbw5.skip=true` | Skip all plugin goals |
 | `-Dbw5.earOnly=true` | Assemble EAR only, no deploy configs |
-| `-Dbw5.generateValuesYaml=false` | Skip `values.yaml` generation |
+| `-Dbw5.generateValuesYaml=false` | Skip `-values.yaml` generation |
+| `-Dbw5.generateStandaloneValuesYaml=false` | Skip `-values-standalone.yaml` generation |
 | `-Dbw5.generateServicesProperties=false` | Skip `-services.properties` generation |
 | `-Dbw5.deployConfig.globalPropertiesFile=<path>` | Global property overrides |
 | `-Dbw5.deployConfig.projectPropertiesFile=<path>` | Project property overrides |

@@ -93,7 +93,10 @@ The EAR contains:
 | `generateDeployXml` | `bw5.generateDeployXml` | `true` | Generates the AppManage-native deployment XML (global variables + `<repoInstances>` + `<services>`) |
 | `generateProperties` | `bw5.generateProperties` | `true` | Generates a flat `.properties` deployment file (global variables) |
 | `generateServicesProperties` | `bw5.generateServicesProperties` | `true` | Generates the flat `-services.properties` file (bindings/processes, `bw[<par>]/...` keys) |
-| `generateValuesYaml` | `bw5.generateValuesYaml` | `true` | Generates a `values.yaml` file for Helm |
+| `generateValuesYaml` | `bw5.generateValuesYaml` | `true` | Generates a `-values.yaml` file for Helm (BW5 Platform) |
+| `generateStandaloneValuesYaml` | `bw5.generateStandaloneValuesYaml` | `true` | Generates a `-values-standalone.yaml` file for the `bw5-app` Helm chart of BW5 Containers: `image`, `appConfig` (with `adapterApp` from whether the EAR ships an adapter archive) and the global variables as flat `appProps` / `appSecrets` |
+| `imageRepository` | `bw5.image.repository` | _(placeholder)_ | `image.repository` of `-values-standalone.yaml`. When not set, `registry.example.com/apps/<artifactId>` is written, flagged `CHANGE ME` |
+| `imageTag` | `bw5.image.tag` | _(project version)_ | `image.tag` of `-values-standalone.yaml` |
 | `globalPropertiesFile` | `bw5.deployConfig.globalPropertiesFile` | — | `.properties` file with global variable overrides applied to all modules in the build |
 | `projectPropertiesFile` | `bw5.deployConfig.projectPropertiesFile` | — | `.properties` file with overrides specific to this project |
 | `globalServicePropertiesFile` | `bw5.deployConfig.globalServicePropertiesFile` | — | `.properties` file with common/shared service (bindings/processes) overrides, merged at a lower priority than `servicePropertiesFile` |
@@ -227,7 +230,8 @@ Generates or refreshes deployment configuration files by applying environment-sp
 **Files generated** (under `target/`):
 - `deploy.xml` — AppManage-native format (global variables + `<repoInstances>`). The `<services>` block is only produced by `bwear` (it needs the assembled PARs), so `deploy-config` writes it without services.
 - `deploy.properties` — flat key=value format (global variables)
-- `values.yaml` — for Helm / Kubernetes deployments
+- `values.yaml` — for Helm / Kubernetes deployments (BW5 Platform)
+- `values-standalone.yaml` — for the `bw5-app` Helm chart of BW5 Containers. Its `appConfig.adapterApp` is read from the `-services.properties` of a prior `bwear` run; without one it is left commented out.
 
 This goal re-merges **global variables** only. When `servicePropertiesFile`, `globalServicePropertiesFile` (or `bw5.service.*`) is set, it additionally re-applies those overrides onto the `-services.properties` produced by a prior `bwear` run (run `package` first).
 
@@ -246,6 +250,9 @@ This goal re-merges **global variables** only. When `servicePropertiesFile`, `gl
 | `generateDeployXml` | `bw5.deployConfig.generateDeployXml` | `true` | Generates `deploy.xml` |
 | `generateProperties` | `bw5.deployConfig.generateProperties` | `true` | Generates `deploy.properties` |
 | `generateValuesYaml` | `bw5.deployConfig.generateValuesYaml` | `true` | Generates `values.yaml` |
+| `generateStandaloneValuesYaml` | `bw5.deployConfig.generateStandaloneValuesYaml` | `true` | Generates `values-standalone.yaml` (`bw5-app` chart of BW5 Containers) |
+| `imageRepository` | `bw5.image.repository` | _(placeholder)_ | `image.repository` of `values-standalone.yaml`, as in `bwear` |
+| `imageTag` | `bw5.image.tag` | _(project version)_ | `image.tag` of `values-standalone.yaml` |
 | `skip` | `bw5.skip` | `false` | If `true`, skips the goal entirely |
 
 ### Examples
