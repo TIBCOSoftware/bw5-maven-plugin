@@ -623,6 +623,27 @@ This is the runtime counterpart of the design-time classpath that [`bw5:designer
 
 **Self-contained runs.** With `bw5.run.projectUserHome=true` the generated TRA also sets `user.home` to `target/`, so anything the engine or a Java activity resolves against `~` — `~/.TIBCO`, caches, temp files, whatever a JDBC driver or logging framework writes — stays inside the build directory and disappears with `mvn clean`. Off by default, because it also hides configuration the developer keeps in their real home directory. The process working directory is separate and controlled by `bw5.run.workingDir`.
 
+**Extending `bw5:run`.** A goal in another plugin — a test runner that starts the engine, calls it and stops it — can extend `RunBwMojo` and reuse its whole setup (aliases, TRA copy, classpath, disabled starters) through a small, stable API instead of its internals:
+
+| Member | Purpose |
+|--------|---------|
+| `additionalEngineProperties()` | Override to add `bwengine.properties` entries. They win over `propertiesFile`; disabled starters still come last |
+| `additionalClasspathEntries()` | Override to add engine classpath entries — in front of the `classpathMode` ones with `prepend`, behind them with `append` |
+| `prepareEngineLaunch()` | Generates the files and the command line (`EngineLaunch`) without starting anything |
+| `startEngineProcess(EngineLaunch)` | Starts it, waits for the startup marker (`startupWaitSeconds`) and keeps its output going to the Maven log |
+| `stopEngineProcess(Process)` | Terminates it, killing it if it is still running 30 s later |
+
+```java
+Process engine = startEngineProcess(prepareEngineLaunch());
+try {
+    // call the engine
+} finally {
+    stopEngineProcess(engine);
+}
+```
+
+For full control, start `EngineLaunch.getCommand()` in `getWorkingDir()` yourself. The inherited parameters apply as usual; everything else in the class is internal.
+
 ---
 
 ### bw5:site

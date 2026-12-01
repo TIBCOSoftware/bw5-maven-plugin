@@ -23,6 +23,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Runs a TIBCO BusinessWorks 5.x application locally using the BW Engine.
@@ -63,6 +64,30 @@ import java.util.Set;
  * <p>The goal resolves the test scope so that {@code bw5.run.includeTestScope} can put
  * test-scoped projlibs and JARs (a BW testing framework, mocks) in front of the engine, and so
  * that a test-scoped projlib named in {@code .designtimelibs} can always be aliased.</p>
+ *
+ * <h3>Extending</h3>
+ * <p>A goal in another plugin (a test runner, say) can extend this one and reuse its whole engine
+ * setup through a small, stable API, instead of reaching into its internals:</p>
+ * <ul>
+ *   <li>{@link #additionalEngineProperties()} and {@link #additionalClasspathEntries()} — override
+ *       to add {@code bwengine.properties} entries or classpath entries;</li>
+ *   <li>{@link #prepareEngineLaunch()} — generates the files and the command line, starts
+ *       nothing;</li>
+ *   <li>{@link #startEngineProcess(EngineLaunch)} and {@link #stopEngineProcess(Process)} — run
+ *       and stop it with the output going to the Maven log; or start
+ *       {@link EngineLaunch#getCommand()} yourself for full control.</li>
+ * </ul>
+ * <p>The goal's own parameters ({@code disabledProcessStarters}, {@code classpathMode}, ...) are
+ * inherited and apply as usual. Everything else in this class is internal and may change.</p>
+ * <pre>{@code
+ * EngineLaunch launch = prepareEngineLaunch();
+ * Process engine = startEngineProcess(launch);
+ * try {
+ *     // talk to the engine
+ * } finally {
+ *     stopEngineProcess(engine);
+ * }
+ * }</pre>
  */
 @Mojo(
     name = "run",
@@ -283,46 +308,17 @@ public class RunBwMojo extends AbstractBw5Mojo {
             return;
         }
 
-        File engine      = resolveEngineExecutable();
-        File engineProps = generateEngineProperties();
-        File engineTra   = prepareEngineTra(new File(engine.getParentFile(), "bwengine.tra"),
-                                            engineTraFile(),
-                                            engineClasspathKey(classpathPosition),
-                                            engineClasspathEntries(),
-                                            projectUserHome
-                                                ? project.getBuild().getDirectory() : null);
-
-        List<String> cmd = buildCommand(engine, engineProps, engineTra);
-
-        getLog().info("BW Engine  : " + engine.getAbsolutePath());
-        getLog().info("App name   : " + project.getArtifactId());
-        getLog().info("Props file : " + engineProps.getAbsolutePath());
-        getLog().info("BW project : " + getEffectiveSourceDir().getAbsolutePath());
+        EngineLaunch launch = prepareEngineLaunch();
         getLog().info("Background : " + background);
-        getLog().info("Command    : " + String.join(" ", cmd));
-
-        if (!workingDir.mkdirs() && !workingDir.isDirectory()) {
-            throw new MojoExecutionException("Failed to create directory: " + workingDir.getAbsolutePath());
-        }
 
         try {
-            ProcessBuilder pb = new ProcessBuilder(cmd);
-            pb.directory(workingDir);
-            pb.redirectErrorStream(true);   // merge stderr into stdout
-
-            Process proc = pb.start();
-
             if (background) {
-                if (startupWaitSeconds > 0) {
-                    waitForStartupThenLog(proc, startupWaitSeconds);
-                } else {
-                    streamToLogInBackground(new BufferedReader(
-                        new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8)));
-                }
+                startEngineProcess(launch);
                 getLog().info("BW engine running in background.");
                 // No shutdown hook in background mode: engine must outlive Maven (PRD §4 Non-Goals)
             } else {
                 // Foreground: pipe stdout to Maven log, block until exit
+                Process proc = launch(launch);
                 registerShutdownHook(proc);
                 pipeToLog(proc);
                 int exit = proc.waitFor();
@@ -336,6 +332,143 @@ public class RunBwMojo extends AbstractBw5Mojo {
             Thread.currentThread().interrupt();
             throw new MojoExecutionException("bw5:run interrupted", e);
         } catch (Exception e) {
+            throw new MojoExecutionException("Failed to start BW engine: " + e.getMessage(), e);
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    //  Extension API — for goals that extend bw5:run (e.g. to run tests)
+    // -----------------------------------------------------------------------
+
+    /**
+     * Extra entries for {@code bwengine.properties}. They are written after the user's
+     * {@code bw5.run.propertiesFile}, so they win over it; the {@code EnableOnStartup.*} entries of
+     * {@code disabledProcessStarters} / {@code disabledStarterTypes} still come last. An alias added
+     * here to a {@code .projlib} is scanned for starters like any other.
+     *
+     * <p>Called once per {@link #prepareEngineLaunch()}. Empty by default.</p>
+     */
+    protected Map<String, String> additionalEngineProperties() {
+        return Collections.emptyMap();
+    }
+
+    /**
+     * Extra entries for the engine classpath, injected together with the ones selected by
+     * {@code classpathMode}. With {@code classpathPosition=prepend} they go in front of those
+     * (so a test double wins over the class it replaces); with {@code append}, behind them.
+     *
+     * <p>Called once per {@link #prepareEngineLaunch()}. Empty by default.</p>
+     */
+    protected List<String> additionalClasspathEntries() {
+        return Collections.emptyList();
+    }
+
+    /**
+     * Prepares everything {@code bw5:run} runs — {@code bwengine.properties}, the project-local
+     * {@code bwengine.tra} and the command line — without starting anything. Run the result with
+     * {@link #startEngineProcess(EngineLaunch)}, or start it yourself.
+     */
+    protected EngineLaunch prepareEngineLaunch() throws MojoExecutionException {
+        File engine      = resolveEngineExecutable();
+        File engineProps = generateEngineProperties();
+        File engineTra   = prepareEngineTra(new File(engine.getParentFile(), "bwengine.tra"),
+                                            engineTraFile(),
+                                            engineClasspathKey(classpathPosition),
+                                            withAdditionalEntries(engineClasspathEntries(),
+                                                additionalClasspathEntries(), classpathPosition),
+                                            projectUserHome
+                                                ? project.getBuild().getDirectory() : null);
+
+        List<String> cmd = buildCommand(engine, engineProps, engineTra);
+        File dir = workingDir != null ? workingDir : new File(project.getBuild().getDirectory());
+
+        getLog().info("BW Engine  : " + engine.getAbsolutePath());
+        getLog().info("App name   : " + project.getArtifactId());
+        getLog().info("Props file : " + engineProps.getAbsolutePath());
+        getLog().info("BW project : " + getEffectiveSourceDir().getAbsolutePath());
+        getLog().info("Command    : " + String.join(" ", cmd));
+
+        return new EngineLaunch(engine, cmd, dir, engineProps, engineTra);
+    }
+
+    /**
+     * Starts a prepared engine and returns once it reports it has started — or after
+     * {@code bw5.run.startupWaitSeconds}, with a warning, whichever comes first; {@code 0} returns
+     * at once. Its output keeps going to the Maven log from a daemon thread.
+     *
+     * <p>No shutdown hook is registered: stop the engine with
+     * {@link #stopEngineProcess(Process)}, or register a hook if it must not outlive Maven.</p>
+     */
+    protected Process startEngineProcess(EngineLaunch launch) throws MojoExecutionException {
+        Process proc = launch(launch);
+        if (startupWaitSeconds > 0) {
+            waitForStartupThenLog(proc, startupWaitSeconds);
+        } else {
+            streamToLogInBackground(new BufferedReader(
+                new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8)));
+        }
+        return proc;
+    }
+
+    /**
+     * Stops an engine: asks it to terminate, and kills it if it is still running
+     * {@value #STOP_TIMEOUT_SECONDS} seconds later. Does nothing if it is {@code null} or has
+     * already exited.
+     */
+    protected void stopEngineProcess(Process engine) {
+        stopEngineProcess(engine, STOP_TIMEOUT_SECONDS);
+    }
+
+    /** Seconds {@link #stopEngineProcess(Process)} waits for a graceful exit. */
+    static final int STOP_TIMEOUT_SECONDS = 30;
+
+    void stopEngineProcess(Process engine, int timeoutSeconds) {
+        if (engine == null || !engine.isAlive()) {
+            return;
+        }
+        getLog().info("Stopping BW engine...");
+        engine.destroy();
+        try {
+            if (!engine.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
+                getLog().warn("BW engine did not stop within " + timeoutSeconds + "s — killing it.");
+                engine.destroyForcibly().waitFor(timeoutSeconds, TimeUnit.SECONDS);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            engine.destroyForcibly();
+        }
+    }
+
+    /**
+     * {@code extra} in front of {@code entries} for {@code prepend}, behind them otherwise.
+     * Package-private for testing.
+     */
+    static List<String> withAdditionalEntries(List<String> entries, List<String> extra,
+            String position) {
+        List<String> result = new ArrayList<>(entries);
+        if (extra == null || extra.isEmpty()) {
+            return result;
+        }
+        if (CP_POSITION_PREPEND.equalsIgnoreCase(position)) {
+            result.addAll(0, extra);
+        } else {
+            result.addAll(extra);
+        }
+        return result;
+    }
+
+    /** Creates the working directory and starts the engine process, stderr merged into stdout. */
+    private Process launch(EngineLaunch launch) throws MojoExecutionException {
+        File dir = launch.getWorkingDir();
+        if (!dir.mkdirs() && !dir.isDirectory()) {
+            throw new MojoExecutionException("Failed to create directory: " + dir.getAbsolutePath());
+        }
+        ProcessBuilder pb = new ProcessBuilder(launch.getCommand());
+        pb.directory(dir);
+        pb.redirectErrorStream(true);   // merge stderr into stdout
+        try {
+            return pb.start();
+        } catch (IOException e) {
             throw new MojoExecutionException("Failed to start BW engine: " + e.getMessage(), e);
         }
     }
@@ -561,13 +694,21 @@ public class RunBwMojo extends AbstractBw5Mojo {
             getLog().info("Merged " + userProps.size() + " user properties from " + propertiesFile);
         }
 
-        // 3. Starters to keep from starting. Written after the user properties: a starter
+        // 3. Properties added by a goal extending this one (win over the user's file).
+        Map<String, String> additional = additionalEngineProperties();
+        if (additional != null && !additional.isEmpty()) {
+            entries.putAll(additional);
+            getLog().info("Added " + additional.size() + " engine properties from "
+                + getClass().getSimpleName());
+        }
+
+        // 4. Starters to keep from starting. Written after the user properties: a starter
         //    selected explicitly in the plugin configuration must not be re-enabled by the file.
         for (String name : disabledStarterNames(entries)) {
             entries.put(ENABLE_ON_STARTUP_PREFIX + name, "false");
         }
 
-        // 4. Write in the format the engine reads it back with (java.util.Properties): see
+        // 5. Write in the format the engine reads it back with (java.util.Properties): see
         //    escapeProperty. Written by hand only to keep the entries in insertion order.
         File outFile = new File(project.getBuild().getDirectory(), "bwengine.properties");
         try (BufferedWriter writer = new BufferedWriter(
