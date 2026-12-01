@@ -277,19 +277,11 @@ public class BwEarMojo extends AbstractBw5Mojo {
     private boolean skipManifest;
 
     /**
-     * When {@code true} (the default), TIBCO Designer folder-metadata files ({@code .folder})
-     * are included in the SAR alongside the resources they accompany.
-     *
-     * <p>TIBCO {@code buildear} includes {@code .folder} files that appear under the paths
-     * listed in the {@code .archive} descriptor's {@code sharedResources} element. This
-     * flag reproduces that behaviour for backwards compatibility.</p>
-     *
-     * <p>Set to {@code false} to omit all {@code .folder} files from the EAR (produces a
-     * slightly smaller, functionally identical archive — {@code .folder} files are pure
-     * TIBCO Designer display metadata and are not read by the BW engine at runtime).</p>
-     *
-     * <pre>mvn package -Dbw5.includeFolderMetadata=false</pre>
+     * @deprecated No longer used. Which {@code .folder} files go into the SAR is decided
+     *             automatically, as {@code buildear} does: only the ones that hold adapter
+     *             metadata are packaged. Setting this parameter has no effect.
      */
+    @Deprecated
     @Parameter(defaultValue = "false", property = "bw5.includeFolderMetadata")
     private boolean includeFolderMetadata;
 

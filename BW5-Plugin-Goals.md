@@ -105,7 +105,7 @@ The EAR contains:
 | `earOnly` | `bw5.earOnly` | `false` | If `true`, only assembles the EAR without generating any deployment configuration files |
 | `oldJavaCustomFunctions` | `bw5.oldJavaCustomFunctions` | `false` | If `true`, uses the `.javaxpath` bytecode already embedded in the source files instead of freshly compiled classes |
 | `skipManifest` | `bw5.skipManifest` | `false` | If `true`, skips generating `manifest-bw5.json` |
-| `includeFolderMetadata` | `bw5.includeFolderMetadata` | `false` | If `true`, includes `.folder` Designer metadata files in the PAR |
+| `includeFolderMetadata` | `bw5.includeFolderMetadata` | `false` | **Deprecated, ignored.** `.folder` files are packaged as `buildear` does: only those holding adapter metadata |
 | `copybookEncoding` | `bw5.copybookEncoding` | `ISO-8859-1` | Charset used to read raw `.cpy` COBOL copybooks. The default preserves every byte; `buildear` reads them as UTF-8 and corrupts non-ASCII text — set `UTF-8` to reproduce it exactly |
 | `extraEngineProperties` | `bw5.extraEngineProperties` | — | Extra `name=value` engine properties appended to each PAR's Adapter SDK Properties, with their `java.property.` twin (e.g. `com.tibco.plugin.restjson.escape.unicodeInText=true`). For toggles an administrator would add to `bwengine.xml` |
 | `archiveDescriptorFilterProcesses` | `bw5.archiveDescriptorFilterProcesses` | `false` | **Deprecated, ignored.** Reachability filtering is applied automatically when the `.archive` lists processes |

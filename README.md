@@ -344,7 +344,7 @@ my-app-1.0.0-SNAPSHOT.ear
 | `deployDescription` | `bw5.deploy.description` | _(empty)_ | Value for the application `<description>` in `-deploy.xml`. Legacy `-Ddeploy.description` is also honoured |
 | `deployContact` | `bw5.deploy.contact` | _(empty)_ | Value for the application `<contact>` in `-deploy.xml`. Legacy `-Ddeploy.contact` is also honoured |
 | `skipManifest` | `bw5.skipManifest` | `false` | If `true`, skips generating `manifest-bw5.json` |
-| `includeFolderMetadata` | `bw5.includeFolderMetadata` | `false` | If `true`, includes `.folder` Designer metadata files in the PAR |
+| `includeFolderMetadata` | `bw5.includeFolderMetadata` | `false` | **Deprecated, ignored.** `.folder` files are packaged as `buildear` does: only those holding adapter metadata |
 | `copybookEncoding` | `bw5.copybookEncoding` | `ISO-8859-1` | Charset used to read raw (non-XML) `.cpy` copybooks when wrapping them into shared-resource XML |
 | `extraEngineProperties` | `bw5.extraEngineProperties` | — | Extra BW engine properties (`name=value`) appended to each PAR's **Adapter SDK Properties** block. See [Extra engine properties](#extra-engine-properties) below |
 | `adapterVersions` | _(pom only)_ | _(from descriptor / install)_ | Per-adapter-type SDK version overrides for the AAR. See [Adapter versions](#adapter-versions) below |
