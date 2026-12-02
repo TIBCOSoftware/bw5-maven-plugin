@@ -4,6 +4,7 @@ import com.tibco.bw.maven.plugin.descriptor.AliasLibParser;
 import com.tibco.bw.maven.plugin.descriptor.ArchiveDescriptorParser;
 import com.tibco.bw.maven.plugin.descriptor.DeploymentConfigGenerator;
 import com.tibco.bw.maven.plugin.descriptor.ManifestBw5Generator;
+import com.tibco.bw.maven.plugin.descriptor.PodStateHints;
 import com.tibco.bw.maven.plugin.descriptor.ProcessParser;
 import com.tibco.bw.maven.plugin.descriptor.PropertyMerger;
 import com.tibco.bw.maven.plugin.descriptor.SubstVarParser;
@@ -140,6 +141,15 @@ public class BwEarMojo extends AbstractBw5Mojo {
      */
     @Parameter(property = "bw5.image.tag")
     private String imageTag;
+
+    /**
+     * Workload of the {@code bw5-app} chart written to the {@code -values-standalone.yaml}:
+     * {@code deployment} or {@code statefulset}. With {@code statefulset} the file also gets the
+     * chart's {@code statefulset} block, with an empty {@code volumeClaimTemplates} to fill in.
+     * Unset leaves it to the chart default (a Deployment).
+     */
+    @Parameter(property = "bw5.workload")
+    private String workload;
 
     /**
      * Generate a flat {@code -services.properties} deployment configuration file alongside the EAR.
@@ -528,6 +538,7 @@ public class BwEarMojo extends AbstractBw5Mojo {
         }
 
         validateBwProjectPath();
+        validateWorkload();
 
         if (!skipResolveDependencies) resolveDependencies();
 
@@ -584,6 +595,9 @@ public class BwEarMojo extends AbstractBw5Mojo {
             // One service model per PAR — drives the <services> block of the -deploy.xml and the
             // services.properties file (bindings/processes deployment template).
             List<DeploymentConfigGenerator.ServiceModel> serviceModels = new ArrayList<>();
+            // Every packaged process, across the PARs: what the standalone values file's
+            // local-state hints are found in.
+            List<ProcessParser.ProcessMetadata> packagedProcesses = new ArrayList<>();
             // One adapter service per AAR, keyed by AAR filename: an auto-discovered AAR that
             // overwrites an explicit one replaces its model as well.
             Map<String, DeploymentConfigGenerator.AdapterServiceModel> adapterModels =
@@ -636,6 +650,7 @@ public class BwEarMojo extends AbstractBw5Mojo {
                     buildPar(parFile, parFiles, meta, sarPaths, globalVars, declaredProcessPaths);
                     moduleFiles.add(parFile);
                     serviceModels.add(toServiceModel(parFile.getName(), meta));
+                    packagedProcesses.addAll(meta);
                     getLog().info("PAR assembled: " + parFile.getName()
                         + " (" + parFile.length() + " bytes, " + parFiles.size() + " process(es))");
                 }
@@ -788,6 +803,7 @@ public class BwEarMojo extends AbstractBw5Mojo {
                     buildPar(parFile, parFiles, meta, sarPaths, globalVars, declaredProcessPaths);
                     moduleFiles.add(parFile);
                     serviceModels.add(toServiceModel(parFile.getName(), meta));
+                    packagedProcesses.addAll(meta);
                     getLog().info("PAR assembled: " + parFile.getName() + " ("
                         + parFile.length() + " bytes, " + parFiles.size() + " process(es))");
                 } else {
@@ -873,7 +889,7 @@ public class BwEarMojo extends AbstractBw5Mojo {
             if (!earOnly) {
                 List<SubstVarParser.GlobalVariable> configuredVars = applyPropertyOverrides(globalVars);
                 generateDeploymentConfigs(configuredVars, serviceModels,
-                    new ArrayList<>(adapterModels.values()));
+                    new ArrayList<>(adapterModels.values()), packagedProcesses);
             }
 
         } catch (MojoExecutionException e) {
@@ -915,7 +931,8 @@ public class BwEarMojo extends AbstractBw5Mojo {
 
     private void generateDeploymentConfigs(List<SubstVarParser.GlobalVariable> globalVars,
             List<DeploymentConfigGenerator.ServiceModel> serviceModels,
-            List<DeploymentConfigGenerator.AdapterServiceModel> adapterModels)
+            List<DeploymentConfigGenerator.AdapterServiceModel> adapterModels,
+            List<ProcessParser.ProcessMetadata> packagedProcesses)
             throws MojoExecutionException {
 
         if (earOnly || (!generateDeployXml && !generateProperties
@@ -965,14 +982,51 @@ public class BwEarMojo extends AbstractBw5Mojo {
             }
             if (generateStandaloneValuesYaml) {
                 File out = new File(targetDir, finalName + "-values-standalone.yaml");
+                DeploymentConfigGenerator.StandaloneSettings settings =
+                        new DeploymentConfigGenerator.StandaloneSettings();
+                settings.adapterApp = adapterModels != null && !adapterModels.isEmpty();
+                settings.imageRepository = imageRepository;
+                settings.imageTag = imageTag;
+                settings.workload = workload;
+                settings.stateHints = PodStateHints.find(packagedProcesses);
                 List<String> skipped = gen.generateStandaloneValuesYaml(out, appName, appVersion,
-                        adapterModels != null && !adapterModels.isEmpty(),
-                        imageRepository, imageTag, globalVars);
+                        settings, globalVars);
                 getLog().info("Generated standalone : " + out.getName());
                 warnSkippedStandaloneKeys(skipped, out);
+                warnPodState(settings.stateHints, workload, out);
             }
         } catch (IOException e) {
             throw new MojoExecutionException("Failed to generate deployment config files: " + e.getMessage(), e);
+        }
+    }
+
+    private void validateWorkload() throws MojoExecutionException {
+        try {
+            DeploymentConfigGenerator.normalizeWorkload(workload);
+        } catch (IllegalArgumentException e) {
+            throw new MojoExecutionException("bw5.workload: " + e.getMessage(), e);
+        }
+    }
+
+    private void warnPodState(List<PodStateHints.Hint> hints, String workloadValue, File out) {
+        warnPodState(getLog(), hints, workloadValue, out);
+    }
+
+    /**
+     * Reports the local-state hints, as a warning unless the app already runs as a StatefulSet.
+     * Shared with {@code bw5:deploy-config}.
+     */
+    static void warnPodState(org.apache.maven.plugin.logging.Log log,
+            List<PodStateHints.Hint> hints, String workloadValue, File out) {
+        if (hints.isEmpty()) return;
+        boolean stateful = "statefulset".equals(DeploymentConfigGenerator.normalizeWorkload(workloadValue));
+        for (PodStateHints.Hint h : hints) {
+            String line = "Keeps state on the pod's disk - " + h;
+            if (stateful) log.info(line); else log.warn(line);
+        }
+        if (!stateful) {
+            log.warn("With a Deployment that state is lost when a pod is replaced: consider"
+                    + " -Dbw5.workload=statefulset (see " + out.getName() + ")");
         }
     }
 

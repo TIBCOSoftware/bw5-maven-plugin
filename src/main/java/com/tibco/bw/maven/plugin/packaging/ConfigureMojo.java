@@ -1,6 +1,8 @@
 package com.tibco.bw.maven.plugin.packaging;
 
 import com.tibco.bw.maven.plugin.descriptor.DeploymentConfigGenerator;
+import com.tibco.bw.maven.plugin.descriptor.PodStateHints;
+import com.tibco.bw.maven.plugin.descriptor.ProcessParser;
 import com.tibco.bw.maven.plugin.descriptor.PropertyMerger;
 import com.tibco.bw.maven.plugin.descriptor.SubstVarParser;
 import com.tibco.bw.maven.plugin.descriptor.SubstVarWriter;
@@ -165,6 +167,14 @@ public class ConfigureMojo extends AbstractBw5Mojo {
     private String imageTag;
 
     /**
+     * Workload of the {@code bw5-app} chart written to the {@code values-standalone.yaml}:
+     * {@code deployment} or {@code statefulset}, as in {@code bw5:bwear}. Unset leaves it to the
+     * chart default.
+     */
+    @Parameter(property = "bw5.workload")
+    private String workload;
+
+    /**
      * Path to a Java {@code .properties} file with <em>service</em> overrides
      * ({@code bw[<par>]/...} keys) merged into an existing {@code -services.properties}.
      * Also honours {@code bw5.service.*} Maven properties.
@@ -217,6 +227,11 @@ public class ConfigureMojo extends AbstractBw5Mojo {
         }
 
         validateBwProjectPath();
+        try {
+            DeploymentConfigGenerator.normalizeWorkload(workload);
+        } catch (IllegalArgumentException e) {
+            throw new MojoExecutionException("bw5.workload: " + e.getMessage(), e);
+        }
 
         File srcDir = getEffectiveSourceDir();
         getLog().info("Configuring BW5 project: " + project.getArtifactId());
@@ -275,7 +290,7 @@ public class ConfigureMojo extends AbstractBw5Mojo {
             }
 
             // 5. Generate deployment config files with merged values
-            generateConfigs(mergedVars);
+            generateConfigs(mergedVars, srcDir);
 
         } catch (MojoExecutionException e) {
             throw e;
@@ -286,7 +301,7 @@ public class ConfigureMojo extends AbstractBw5Mojo {
 
     // -----------------------------------------------------------------------
 
-    private void generateConfigs(List<SubstVarParser.GlobalVariable> vars)
+    private void generateConfigs(List<SubstVarParser.GlobalVariable> vars, File srcDir)
             throws MojoExecutionException {
 
         if (!generateDeployXml && !generateProperties && !generateValuesYaml
@@ -327,11 +342,18 @@ public class ConfigureMojo extends AbstractBw5Mojo {
             }
             if (generateStandaloneValuesYaml) {
                 File out = new File(targetDir, finalName + "-values-standalone.yaml");
+                DeploymentConfigGenerator.StandaloneSettings settings =
+                        new DeploymentConfigGenerator.StandaloneSettings();
+                settings.adapterApp = shipsAdapterArchive(
+                        new File(targetDir, finalName + "-services.properties")).orElse(null);
+                settings.imageRepository = imageRepository;
+                settings.imageTag = imageTag;
+                settings.workload = workload;
+                settings.stateHints = PodStateHints.find(parseProjectProcesses(srcDir));
                 List<String> skipped = gen.generateStandaloneValuesYaml(out, appName, appVersion,
-                        shipsAdapterArchive(new File(targetDir, finalName + "-services.properties"))
-                                .orElse(null),
-                        imageRepository, imageTag, vars);
+                        settings, vars);
                 getLog().info("Generated standalone    : " + out.getName());
+                BwEarMojo.warnPodState(getLog(), settings.stateHints, workload, out);
                 for (String name : skipped) {
                     getLog().warn("Global variable '" + name + "' is not a valid ConfigMap key once"
                             + " encoded; left commented out in " + out.getName());
@@ -393,6 +415,37 @@ public class ConfigureMojo extends AbstractBw5Mojo {
         merged = gen.resolveServiceBindings(merged, explicit);
         gen.generateServicesProperties(out, appName, appVersion, merged);
         getLog().info("Re-merged service props : " + out.getName());
+    }
+
+    /**
+     * The project's own processes, for the local-state hints. Unlike {@code bw5:bwear} this goal
+     * does not open the projlibs, so their processes are not looked at.
+     */
+    private List<ProcessParser.ProcessMetadata> parseProjectProcesses(File srcDir) {
+        List<ProcessParser.ProcessMetadata> result = new ArrayList<>();
+        ProcessParser parser = new ProcessParser();
+        for (File f : findFiles(srcDir, ".process")) {
+            try {
+                result.add(parser.parse(f));
+            } catch (Exception e) {
+                getLog().debug("Could not parse " + f + ": " + e.getMessage());
+            }
+        }
+        return result;
+    }
+
+    private static List<File> findFiles(File dir, String extension) {
+        List<File> result = new ArrayList<>();
+        File[] files = dir.listFiles();
+        if (files == null) return result;
+        for (File f : files) {
+            if (f.isDirectory() && !f.getName().startsWith(".")) {
+                result.addAll(findFiles(f, extension));
+            } else if (f.isFile() && f.getName().endsWith(extension)) {
+                result.add(f);
+            }
+        }
+        return result;
     }
 
     private List<File> findSubstVarFiles(File dir) {

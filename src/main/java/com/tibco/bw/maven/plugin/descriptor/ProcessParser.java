@@ -3,10 +3,13 @@ package com.tibco.bw.maven.plugin.descriptor;
 import org.jdom2.Document;
 import org.jdom2.Element;
 import org.jdom2.Namespace;
+import org.jdom2.filter.ElementFilter;
 import org.jdom2.input.SAXBuilder;
 
 import java.io.File;
 import java.io.InputStream;
+import java.util.LinkedHashSet;
+import java.util.Set;
 
 /**
  * Parses a TIBCO BusinessWorks 5 .process file to extract metadata
@@ -55,6 +58,13 @@ public class ProcessParser {
             meta.hasStarter = true;
             meta.starterName = starterEl.getAttributeValue("name");
             meta.starterType = getChildText(starterEl, "type");
+        }
+
+        // Every activity, including those nested in groups.
+        for (Element activity : root.getDescendants(
+                new ElementFilter("activity", PD_NS))) {
+            String type = getChildText(activity, "type");
+            if (!type.isEmpty()) meta.activityTypes.add(type);
         }
 
         return meta;
@@ -128,6 +138,11 @@ public class ProcessParser {
          * agent, its resource type (e.g. "ae.shared.JavaGlobalServiceAgent").
          */
         public String starterType;
+        /**
+         * Types of the process's activities, nested ones included (e.g.
+         * {@code com.tibco.pe.core.CheckpointActivity}); empty for a service agent.
+         */
+        public final Set<String> activityTypes = new LinkedHashSet<>();
 
         /** Returns the process path with leading slash for use in TIBCO.xml references */
         public String getReferencePath() {

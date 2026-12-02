@@ -1108,6 +1108,49 @@ public class DeploymentConfigGenerator {
     }
 
     /**
+     * What the {@code -values-standalone.yaml} takes besides the global variables. Every field
+     * may be left unset.
+     */
+    public static final class StandaloneSettings {
+        /**
+         * Whether the EAR ships an adapter archive ({@code appConfig.adapterApp}); {@code null}
+         * when not known, which leaves it to the chart default.
+         */
+        public Boolean adapterApp;
+        /** Application image repository ({@code image.repository}); unset for the placeholder. */
+        public String imageRepository;
+        /** Application image tag ({@code image.tag}); unset for the application version. */
+        public String imageTag;
+        /**
+         * {@code deployment} or {@code statefulset} (see {@link #normalizeWorkload}); unset
+         * leaves {@code workload} to the chart default.
+         */
+        public String workload;
+        /** Processes keeping state on the pod's disk, from {@link PodStateHints#find}. */
+        public List<PodStateHints.Hint> stateHints = new ArrayList<>();
+    }
+
+    /** Workload kinds of the {@code bw5-app} chart. */
+    public static final List<String> WORKLOADS =
+        Collections.unmodifiableList(Arrays.asList("deployment", "statefulset"));
+
+    /**
+     * The workload as the chart spells it ({@code deployment} / {@code statefulset}, any case
+     * accepted), or {@code null} when unset.
+     *
+     * @throws IllegalArgumentException for any other value
+     */
+    public static String normalizeWorkload(String workload) {
+        String w = workload == null ? "" : workload.trim().toLowerCase(Locale.ROOT);
+        if (w.isEmpty()) return null;
+        if (!WORKLOADS.contains(w)) {
+            throw new IllegalArgumentException("Unknown workload '" + workload.trim()
+                + "': the bw5-app chart takes " + String.join(" or ", WORKLOADS));
+        }
+        return w;
+    }
+
+    /**
      * Generates a values file for the {@code bw5-app} Helm chart of BW5 Containers, the
      * standalone (non-Platform) deployment.
      *
@@ -1115,12 +1158,17 @@ public class DeploymentConfigGenerator {
      * key becoming an environment variable through a ConfigMap or Secret, and its schema rejects
      * any top-level key it does not define. So unlike {@link #generateValuesYaml} the variables
      * are not nested under their {@code .substvar} file (the file only shows as a comment),
-     * and only {@code image}, {@code appConfig}, {@code appProps} and {@code appSecrets} are
-     * written; everything else stays with the chart defaults or the deployer's own values file.</p>
+     * and only {@code image}, {@code workload}/{@code statefulset} (when set), {@code appConfig},
+     * {@code appProps} and {@code appSecrets} are written; everything else stays with the chart
+     * defaults or the deployer's own values file.</p>
      *
      * <p>The image is always written, so the file installs as it is and shows what to change:
      * without a repository a placeholder ({@value #PLACEHOLDER_REGISTRY}{@code <appName>}) is
      * written and flagged for change; without a tag, the application version.</p>
+     *
+     * <p>With {@code workload} {@code statefulset} the {@code statefulset} block is written with
+     * the chart defaults and an empty {@code volumeClaimTemplates} flagged for change. State
+     * hints are written as comments next to it, whatever the workload.</p>
      *
      * <p>{@code Deployment} and {@code Domain} are left out: the container sets them itself
      * ({@code tibco.deployment} from {@code appConfig.appName}, {@code tibco.domain}
@@ -1133,30 +1181,25 @@ public class DeploymentConfigGenerator {
      * @param outputFile  target file (e.g. {@code target/<finalName>-values-standalone.yaml})
      * @param appName     application name ({@code appConfig.appName})
      * @param appVersion  application version ({@code appConfig.appVersion})
-     * @param adapterApp  whether the EAR ships an adapter archive ({@code appConfig.adapterApp});
-     *                    {@code null} when not known, which leaves it to the chart default
-     * @param imageRepository application image repository ({@code image.repository});
-     *                    {@code null} or empty for the placeholder
-     * @param imageTag    application image tag ({@code image.tag}); {@code null} or empty for
-     *                    {@code appVersion}
+     * @param settings    image, workload, adapter flag and state hints
      * @param globalVars  global variables parsed from {@code .substvar} files
      * @return the names of the variables left commented out, in file order
+     * @throws IllegalArgumentException when {@code settings.workload} is not a chart workload
      */
     public List<String> generateStandaloneValuesYaml(
             File outputFile,
             String appName,
             String appVersion,
-            Boolean adapterApp,
-            String imageRepository,
-            String imageTag,
+            StandaloneSettings settings,
             List<SubstVarParser.GlobalVariable> globalVars) throws IOException {
 
-        String givenRepository = imageRepository == null ? "" : imageRepository.trim();
-        String givenTag = imageTag == null ? "" : imageTag.trim();
+        String givenRepository = settings.imageRepository == null ? "" : settings.imageRepository.trim();
+        String givenTag = settings.imageTag == null ? "" : settings.imageTag.trim();
         boolean placeholder = givenRepository.isEmpty();
         String repository = placeholder
                 ? PLACEHOLDER_REGISTRY + appName.toLowerCase(Locale.ROOT) : givenRepository;
         String tag = givenTag.isEmpty() ? appVersion : givenTag;
+        String workload = normalizeWorkload(settings.workload);
 
         List<SubstVarParser.GlobalVariable> appVars = new ArrayList<>();
         for (SubstVarParser.GlobalVariable v : globalVars) {
@@ -1192,12 +1235,14 @@ public class DeploymentConfigGenerator {
         sb.append("  tag: \"").append(yamlEscape(tag)).append("\"\n");
         sb.append("\n");
 
+        appendWorkload(sb, workload, settings.stateHints);
+
         sb.append("appConfig:\n");
         sb.append("  appName: \"").append(yamlEscape(appName)).append("\"\n");
         sb.append("  appVersion: \"").append(yamlEscape(appVersion)).append("\"\n");
-        if (adapterApp != null) {
+        if (settings.adapterApp != null) {
             sb.append("  # true when the EAR ships an adapter archive (.aar)\n");
-            sb.append("  adapterApp: ").append(adapterApp).append("\n");
+            sb.append("  adapterApp: ").append(settings.adapterApp).append("\n");
         } else {
             sb.append("  # set to true when the EAR ships an adapter archive (.aar)\n");
             sb.append("  # adapterApp: false\n");
@@ -1211,6 +1256,60 @@ public class DeploymentConfigGenerator {
 
         write(outputFile, sb.toString());
         return skipped;
+    }
+
+    /**
+     * The state hints as comments, then {@code workload} when set, and for a StatefulSet its
+     * block with the chart defaults.
+     */
+    private static void appendWorkload(StringBuilder sb, String workload,
+            List<PodStateHints.Hint> hints) {
+        boolean stateful = "statefulset".equals(workload);
+        if (hints != null && !hints.isEmpty()) {
+            sb.append("# These processes keep state on the pod's disk (found at build time; the\n");
+            sb.append("# deployment settings may already keep it elsewhere):\n");
+            for (PodStateHints.Hint h : hints) {
+                sb.append("#   ").append(h.kind).append(":\n");
+                for (String process : h.processes) {
+                    sb.append("#     ").append(process).append("\n");
+                }
+            }
+            if (stateful) {
+                sb.append("# Mount a volumeClaimTemplate (bwapp.volumeMounts) where that state is written.\n");
+            } else {
+                sb.append("# With a Deployment it is lost when a pod is replaced: consider\n");
+                sb.append("# -Dbw5.workload=statefulset, with a volumeClaimTemplate mounted where it\n");
+                sb.append("# is written, or a shared volume / database repository.\n");
+            }
+            sb.append("\n");
+        }
+        if (workload == null) return;
+
+        sb.append("# Kind of workload that runs the app (set with -Dbw5.workload).\n");
+        sb.append("workload: ").append(workload).append("\n");
+        sb.append("\n");
+        if (!stateful) return;
+
+        sb.append("# StatefulSet settings, chart defaults. podManagementPolicy and\n");
+        sb.append("# volumeClaimTemplates cannot be changed once the StatefulSet exists.\n");
+        sb.append("statefulset:\n");
+        sb.append("  podManagementPolicy: Parallel\n");
+        sb.append("  updateStrategy:\n");
+        sb.append("    type: RollingUpdate\n");
+        sb.append("  # empty: the chart creates the headless Service <fullname>-headless\n");
+        sb.append("  serviceName: \"\"\n");
+        sb.append("  minReadySeconds: 0\n");
+        sb.append("  # Kubernetes keeps the claims (Retain) unless set, e.g. whenScaled: Delete\n");
+        sb.append("  persistentVolumeClaimRetentionPolicy: {}\n");
+        sb.append("  # CHANGE ME: one PersistentVolumeClaim per pod and template, named\n");
+        sb.append("  # <name>-<pod>; mount it with bwapp.volumeMounts by name. For example:\n");
+        sb.append("  #  - name: \"data\"\n");
+        sb.append("  #    accessModes:\n");
+        sb.append("  #    - ReadWriteOnce\n");
+        sb.append("  #    size: \"1Gi\"\n");
+        sb.append("  #    storageClass: \"standard\"   # omitted: the cluster's default StorageClass\n");
+        sb.append("  volumeClaimTemplates: []\n");
+        sb.append("\n");
     }
 
     /** Registry/path of the placeholder image repository; the application name is appended. */

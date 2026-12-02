@@ -301,7 +301,17 @@ is still not a valid ConfigMap key (a space, for instance) is written commented 
 warning. It also holds the application `image`: `repository` comes from `bw5.image.repository`
 and, when that is not set, is the placeholder `registry.example.com/apps/<artifactId>`, flagged
 `CHANGE ME`; `tag` comes from `bw5.image.tag`, else the project version. Both properties work for
-`bwear` and `deploy-config`, and `--set image.repository=...` still overrides them at install time:
+`bwear` and `deploy-config`, and `--set image.repository=...` still overrides them at install time.
+
+`-Dbw5.workload=statefulset` (or `deployment`) writes the chart's `workload`; with `statefulset`
+the file also gets the `statefulset` block with the chart defaults and an empty
+`volumeClaimTemplates` flagged `CHANGE ME` (it cannot be changed once the StatefulSet exists).
+Unset, the chart default (a Deployment) applies. Processes that keep state on the pod's disk —
+Checkpoint activities (local file checkpoint repository unless a database one is configured) and
+File Poller starters (the polled directory must be on a volume) — are listed as comments in the
+file and as a build warning pointing at `statefulset`. They are hints only: the workload is never
+chosen for you. `bwear` looks at every packaged process, projlibs included; `deploy-config` at
+the project's own `.process` files.
 
 ```bash
 mvn package -Dbw5.image.repository=registry.example.com/apps/my-app -Dbw5.image.tag=1.0.0
@@ -360,6 +370,7 @@ my-app-1.0.0-SNAPSHOT.ear
 | `generateStandaloneValuesYaml` | `bw5.generateStandaloneValuesYaml` | `true` | Generate `-values-standalone.yaml` (`bw5-app` chart of BW5 Containers) |
 | `imageRepository` | `bw5.image.repository` | _(placeholder)_ | `image.repository` of `-values-standalone.yaml`; unset, `registry.example.com/apps/<artifactId>` flagged `CHANGE ME` |
 | `imageTag` | `bw5.image.tag` | _(project version)_ | `image.tag` of `-values-standalone.yaml` |
+| `workload` | `bw5.workload` | _(chart default)_ | `deployment` or `statefulset` in `-values-standalone.yaml`; `statefulset` adds the `statefulset` block to fill in |
 | `archiveDescriptorFile` | `bw5.archiveDescriptorFile` | _(auto-detected)_ | TIBCO `.archive` descriptor. When not set, the plugin scans the project **recursively** for a `*.archive` file (typically under `Deployment/`), skipping `target/`, `.git`, `.svn` |
 | `servicePropertiesFile` | `bw5.deployConfig.servicePropertiesFile` | — | Per-project service overrides (`bw[<par>]/...` keys) merged into `-services.properties`. Takes precedence over `globalServicePropertiesFile` (unless `projectPropertiesPrecedence=false`). Also honours `bw5.service.*` |
 | `globalServicePropertiesFile` | `bw5.deployConfig.globalServicePropertiesFile` | — | Common/shared service overrides (`bw[<par>]/...` keys) merged at a lower priority than `servicePropertiesFile`. Mirrors the two-level model of `globalPropertiesFile`/`projectPropertiesFile` for service properties |

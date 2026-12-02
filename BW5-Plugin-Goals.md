@@ -97,6 +97,7 @@ The EAR contains:
 | `generateStandaloneValuesYaml` | `bw5.generateStandaloneValuesYaml` | `true` | Generates a `-values-standalone.yaml` file for the `bw5-app` Helm chart of BW5 Containers: `image`, `appConfig` (with `adapterApp` from whether the EAR ships an adapter archive) and the global variables as flat `appProps` / `appSecrets` |
 | `imageRepository` | `bw5.image.repository` | _(placeholder)_ | `image.repository` of `-values-standalone.yaml`. When not set, `registry.example.com/apps/<artifactId>` is written, flagged `CHANGE ME` |
 | `imageTag` | `bw5.image.tag` | _(project version)_ | `image.tag` of `-values-standalone.yaml` |
+| `workload` | `bw5.workload` | _(chart default)_ | `deployment` or `statefulset` in `-values-standalone.yaml`. `statefulset` adds the chart's `statefulset` block (defaults, empty `volumeClaimTemplates` flagged `CHANGE ME`). Processes keeping state on the pod's disk (Checkpoint activities, File Poller starters) are listed in the file and warned about either way, as hints |
 | `globalPropertiesFile` | `bw5.deployConfig.globalPropertiesFile` | — | `.properties` file with global variable overrides applied to all modules in the build |
 | `projectPropertiesFile` | `bw5.deployConfig.projectPropertiesFile` | — | `.properties` file with overrides specific to this project |
 | `globalServicePropertiesFile` | `bw5.deployConfig.globalServicePropertiesFile` | — | `.properties` file with common/shared service (bindings/processes) overrides, merged at a lower priority than `servicePropertiesFile` |
@@ -253,6 +254,7 @@ This goal re-merges **global variables** only. When `servicePropertiesFile`, `gl
 | `generateStandaloneValuesYaml` | `bw5.deployConfig.generateStandaloneValuesYaml` | `true` | Generates `values-standalone.yaml` (`bw5-app` chart of BW5 Containers) |
 | `imageRepository` | `bw5.image.repository` | _(placeholder)_ | `image.repository` of `values-standalone.yaml`, as in `bwear` |
 | `imageTag` | `bw5.image.tag` | _(project version)_ | `image.tag` of `values-standalone.yaml` |
+| `workload` | `bw5.workload` | _(chart default)_ | `deployment` or `statefulset` in `values-standalone.yaml`, as in `bwear`. The local-state hints come from the project's own `.process` files (projlibs are not opened) |
 | `skip` | `bw5.skip` | `false` | If `true`, skips the goal entirely |
 
 ### Examples

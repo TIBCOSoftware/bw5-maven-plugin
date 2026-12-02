@@ -756,10 +756,33 @@ public class DeploymentConfigGeneratorTest {
 
     private String readStandalone(Boolean adapterApp, List<SubstVarParser.GlobalVariable> vars,
             List<String> skipped) throws Exception {
-        File out = tmp.newFile("MyApp-values-standalone.yaml");
+        DeploymentConfigGenerator.StandaloneSettings settings =
+            new DeploymentConfigGenerator.StandaloneSettings();
+        settings.adapterApp = adapterApp;
+        return readStandalone(settings, vars, skipped);
+    }
+
+    private String readStandalone(DeploymentConfigGenerator.StandaloneSettings settings,
+            List<SubstVarParser.GlobalVariable> vars, List<String> skipped) throws Exception {
+        File out = new File(tmp.getRoot(), "MyApp-values-standalone.yaml");
         skipped.addAll(new DeploymentConfigGenerator()
-            .generateStandaloneValuesYaml(out, "MyApp", "1.0.0", adapterApp, null, null, vars));
+            .generateStandaloneValuesYaml(out, "MyApp", "1.0.0", settings, vars));
         return new String(Files.readAllBytes(out.toPath()), StandardCharsets.UTF_8);
+    }
+
+    private static DeploymentConfigGenerator.StandaloneSettings workload(String workload) {
+        DeploymentConfigGenerator.StandaloneSettings settings =
+            new DeploymentConfigGenerator.StandaloneSettings();
+        settings.adapterApp = Boolean.FALSE;
+        settings.workload = workload;
+        return settings;
+    }
+
+    private static List<PodStateHints.Hint> checkpointHint() {
+        ProcessParser.ProcessMetadata p = new ProcessParser.ProcessMetadata();
+        p.name = "Orders/Save.process";
+        p.activityTypes.add(PodStateHints.CHECKPOINT);
+        return PodStateHints.find(Arrays.asList(p));
     }
 
     private SubstVarParser.GlobalVariable gvIn(String file, String name, String value, String type) {
@@ -810,10 +833,10 @@ public class DeploymentConfigGeneratorTest {
             + "repository of your image\n  repository: \"registry.example.com/apps/myapp\"\n"
             + "  tag: \"1.0.0\"\n"));
 
-        File out = tmp.newFile("set-values-standalone.yaml");
-        new DeploymentConfigGenerator().generateStandaloneValuesYaml(out, "MyApp", "1.0.0",
-            Boolean.FALSE, " reg.acme.io/team/my-app ", "2.3.1-b7", new ArrayList<>());
-        String set = new String(Files.readAllBytes(out.toPath()), StandardCharsets.UTF_8);
+        DeploymentConfigGenerator.StandaloneSettings settings = workload(null);
+        settings.imageRepository = " reg.acme.io/team/my-app ";
+        settings.imageTag = "2.3.1-b7";
+        String set = readStandalone(settings, new ArrayList<>(), new ArrayList<>());
         assertTrue(set, set.contains("\nimage:\n  repository: \"reg.acme.io/team/my-app\"\n"
             + "  tag: \"2.3.1-b7\"\n"));
         assertFalse(set.contains("CHANGE ME"));
@@ -838,7 +861,7 @@ public class DeploymentConfigGeneratorTest {
             .contains("\n  adapterApp: true\n"));
         tmp.delete();
         tmp.create();
-        String unknown = readStandalone(null, new ArrayList<>(), new ArrayList<>());
+        String unknown = readStandalone((Boolean) null, new ArrayList<>(), new ArrayList<>());
         assertTrue(unknown.contains("\n  # adapterApp: false\n"));
         assertFalse(yamlLines(unknown).toString(), yamlLines(unknown).toString().contains("adapterApp"));
         assertTrue(unknown.contains("\nappProps: {}\n"));
@@ -870,5 +893,59 @@ public class DeploymentConfigGeneratorTest {
         v.description = "first\nsecond";
         String yaml = readStandalone(Boolean.FALSE, Arrays.asList(v), new ArrayList<>());
         assertTrue(yaml, yaml.contains("  # first second\n  Query: \"a \\\"b\\\" \\\\ c\\nd\"\n"));
+    }
+
+    @Test
+    public void standaloneLeavesTheWorkloadToTheChartUnlessSet() throws Exception {
+        String yaml = readStandalone(workload(null), new ArrayList<>(), new ArrayList<>());
+        assertFalse(yaml, yaml.contains("workload"));
+        assertFalse(yaml, yaml.contains("statefulset"));
+
+        String deployment = readStandalone(workload("Deployment"), new ArrayList<>(), new ArrayList<>());
+        assertTrue(yamlLines(deployment).contains("workload: deployment"));
+        assertFalse(deployment, deployment.contains("statefulset:"));
+    }
+
+    @Test
+    public void standaloneStatefulSetGetsTheChartDefaultsAndClaimsToFillIn() throws Exception {
+        String yaml = readStandalone(workload(" STATEFULSET "), new ArrayList<>(), new ArrayList<>());
+        List<String> lines = yamlLines(yaml);
+        int at = lines.indexOf("workload: statefulset");
+        assertTrue(yaml, at > 0);
+        assertEquals(Arrays.asList(
+            "workload: statefulset",
+            "statefulset:",
+            "  podManagementPolicy: Parallel",
+            "  updateStrategy:",
+            "    type: RollingUpdate",
+            "  serviceName: \"\"",
+            "  minReadySeconds: 0",
+            "  persistentVolumeClaimRetentionPolicy: {}",
+            "  volumeClaimTemplates: []",
+            "appConfig:"), lines.subList(at, at + 10));
+        assertTrue(yaml.contains("  # CHANGE ME: one PersistentVolumeClaim per pod"));
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void standaloneRejectsAWorkloadTheChartDoesNotHave() throws Exception {
+        readStandalone(workload("daemonset"), new ArrayList<>(), new ArrayList<>());
+    }
+
+    @Test
+    public void standaloneListsLocalStateAndPointsADeploymentAtAStatefulSet() throws Exception {
+        DeploymentConfigGenerator.StandaloneSettings settings = workload(null);
+        settings.stateHints = checkpointHint();
+        String yaml = readStandalone(settings, new ArrayList<>(), new ArrayList<>());
+        assertTrue(yaml, yaml.contains("#   " + PodStateHints.CHECKPOINT_KIND + ":\n"
+            + "#     /Orders/Save.process\n"));
+        assertTrue(yaml, yaml.contains("# -Dbw5.workload=statefulset"));
+        // a hint never changes what the chart reads
+        assertFalse(yamlLines(yaml).toString(), yamlLines(yaml).toString().contains("workload"));
+
+        settings.workload = "statefulset";
+        String stateful = readStandalone(settings, new ArrayList<>(), new ArrayList<>());
+        assertTrue(stateful.contains("#     /Orders/Save.process\n"));
+        assertTrue(stateful, stateful.contains("# Mount a volumeClaimTemplate (bwapp.volumeMounts)"));
+        assertFalse(stateful.contains("# -Dbw5.workload=statefulset"));
     }
 }
