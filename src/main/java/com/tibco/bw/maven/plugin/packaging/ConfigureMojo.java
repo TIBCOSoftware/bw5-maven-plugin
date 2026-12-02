@@ -312,7 +312,7 @@ public class ConfigureMojo extends AbstractBw5Mojo {
         String finalName  = project.getBuild().getFinalName();
         String appName    = project.getArtifactId();
         String appVersion = project.getVersion();
-        File   targetDir  = new File(project.getBuild().getDirectory());
+        File   targetDir  = packageDirectory();
         if (!targetDir.mkdirs() && !targetDir.isDirectory()) {
             throw new MojoExecutionException("Failed to create directory: " + targetDir.getAbsolutePath());
         }
@@ -320,7 +320,8 @@ public class ConfigureMojo extends AbstractBw5Mojo {
         DeploymentConfigGenerator gen = new DeploymentConfigGenerator();
         try {
             if (generateDeployXml) {
-                File out = new File(targetDir, finalName + "-deploy.xml");
+                File out = deployXmlFile(targetDir, finalName);
+                ensureParentDir(out);
                 // deploy-config re-merges global variables only — it does not assemble the EAR, so
                 // it has no per-PAR service model. The <services> block (bindings/processes) comes
                 // from bw5:bwear; here it is omitted.
@@ -328,7 +329,7 @@ public class ConfigureMojo extends AbstractBw5Mojo {
                         resolveWithFallback(deployDescription, "deploy.description"),
                         resolveWithFallback(deployContact, "deploy.contact"),
                         vars, Collections.emptyList(), null);
-                getLog().info("Generated deploy XML    : " + out.getName());
+                getLog().info("Generated deploy XML    : " + out.getPath());
             }
             if (generateProperties) {
                 File out = new File(targetDir, finalName + "-deploy.properties");

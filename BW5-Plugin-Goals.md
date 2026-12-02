@@ -105,6 +105,8 @@ The EAR contains:
 | `projectPropertiesPrecedence` | `bw5.deployConfig.projectPropertiesPrecedence` | `true` | Which level wins when a common and a project file set the same key (global variables **and** service properties). `true` = project wins; `false` = global/common wins |
 | `deployDescription` | `bw5.deploy.description` | _(empty)_ | Application `<description>` in the generated `-deploy.xml`; legacy `-Ddeploy.description` is also honoured |
 | `deployContact` | `bw5.deploy.contact` | _(empty)_ | Application `<contact>` in the generated `-deploy.xml`; legacy `-Ddeploy.contact` is also honoured |
+| — | `project.package.directory` | `${project.build.directory}` | Directory the EAR and the deployment files are written to, when defined (fastconnect property). Intermediate files stay in `target/` |
+| — | `deploy.descriptor.final` | `<package dir>/<finalName>-deploy.xml` | Path and name of the `-deploy.xml`, when defined (fastconnect property, e.g. `${project.package.directory}/${project.build.finalName}-qa-final.xml`; an unresolved `${project.package.directory}` is taken as the output directory) |
 | `skipResolveDependencies` | `bw5.bwear.skipResolveDependencies` | `false` | If `true`, skips copying dependencies to the build directory |
 | `earOnly` | `bw5.earOnly` | `false` | If `true`, only assembles the EAR without generating any deployment configuration files |
 | `oldJavaCustomFunctions` | `bw5.oldJavaCustomFunctions` | `false` | If `true`, uses the `.javaxpath` bytecode already embedded in the source files instead of freshly compiled classes |
@@ -255,6 +257,7 @@ This goal re-merges **global variables** only. When `servicePropertiesFile`, `gl
 | `imageRepository` | `bw5.image.repository` | _(placeholder)_ | `image.repository` of `values-standalone.yaml`, as in `bwear` |
 | `imageTag` | `bw5.image.tag` | _(project version)_ | `image.tag` of `values-standalone.yaml` |
 | `workload` | `bw5.workload` | _(chart default)_ | `deployment` or `statefulset` in `values-standalone.yaml`, as in `bwear`. The local-state hints come from the project's own `.process` files (projlibs are not opened) |
+| — | `project.package.directory` / `deploy.descriptor.final` | — | Output directory and `-deploy.xml` path when defined, as in `bwear` (fastconnect properties) |
 | `skip` | `bw5.skip` | `false` | If `true`, skips the goal entirely |
 
 ### Examples

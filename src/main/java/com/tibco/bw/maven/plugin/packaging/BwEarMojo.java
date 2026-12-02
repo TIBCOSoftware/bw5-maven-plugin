@@ -877,7 +877,11 @@ public class BwEarMojo extends AbstractBw5Mojo {
 
             // 9. Assemble the final EAR
             String earFileName = project.getBuild().getFinalName() + ".ear";
-            File earFile = new File(project.getBuild().getDirectory(), earFileName);
+            File earDir = packageDirectory();
+            if (!earDir.mkdirs() && !earDir.isDirectory()) {
+                throw new MojoExecutionException("Failed to create directory: " + earDir.getAbsolutePath());
+            }
+            File earFile = new File(earDir, earFileName);
             buildEar(earFile, earTibcoXml, moduleFiles, sarFile, manifestFile);
 
             getLog().info("EAR assembled: " + earFile.getAbsolutePath() + " (" + earFile.length() + " bytes)");
@@ -944,7 +948,7 @@ public class BwEarMojo extends AbstractBw5Mojo {
         String finalName = project.getBuild().getFinalName();
         String appName   = project.getArtifactId();
         String appVersion = project.getVersion();
-        File targetDir   = new File(project.getBuild().getDirectory());
+        File targetDir   = packageDirectory();
 
         DeploymentConfigGenerator gen = new DeploymentConfigGenerator();
 
@@ -958,12 +962,13 @@ public class BwEarMojo extends AbstractBw5Mojo {
 
         try {
             if (generateDeployXml) {
-                File out = new File(targetDir, finalName + "-deploy.xml");
+                File out = deployXmlFile(targetDir, finalName);
+                ensureParentDir(out);
                 gen.generateDeployXml(out, appName, appVersion,
                         resolveWithFallback(deployDescription, "deploy.description"),
                         resolveWithFallback(deployContact, "deploy.contact"),
                         globalVars, serviceModels, adapterModels, serviceFlat);
-                getLog().info("Generated deploy XML : " + out.getName());
+                getLog().info("Generated deploy XML : " + out.getPath());
             }
             if (generateProperties) {
                 File out = new File(targetDir, finalName + "-deploy.properties");

@@ -291,6 +291,15 @@ target/
 └── my-app-1.0.0-SNAPSHOT-values-standalone.yaml ← Helm values for the bw5-app chart (BW5 Containers)
 ```
 
+**Output location (fastconnect-compatible).** When the build defines `project.package.directory`,
+the EAR and these files are written there instead of `target/`; when it defines
+`deploy.descriptor.final`, the `-deploy.xml` is written to that path under that name. Both are the
+properties poms written for the fastconnect plugin already set (for example a `deploy-qa` profile
+with `<deploy.descriptor.final>${project.package.directory}/${project.build.finalName}-qa-final.xml</deploy.descriptor.final>`).
+A `${project.package.directory}` left unresolved in `deploy.descriptor.final` is taken as the
+effective output directory. Neither set, nothing changes. Intermediate files (`bw-src`, `bw-lib`,
+`bw5-assembly`, …) always stay in `target/`. The same applies to `bw5:deploy-config`.
+
 The `-values-standalone.yaml` is a values file for the `bw5-app` chart of BW5 Containers
 (standalone Kubernetes deployment). That chart's schema only accepts its own keys, so it holds
 `appConfig` (`appName`, `appVersion`, and `adapterApp` set from whether the EAR ships an adapter
@@ -968,6 +977,8 @@ Reports are written to `target/dependency-check-report.html` and `.json`. The bu
 | `-Dbw5.deployConfig.projectPropertiesPrecedence=<bool>` | `true` (default) project file wins; `false` common file wins |
 | `-Dbw5.deploy.description=<text>` | Application `<description>` in `-deploy.xml` (or legacy `-Ddeploy.description`) |
 | `-Dbw5.deploy.contact=<text>` | Application `<contact>` in `-deploy.xml` (or legacy `-Ddeploy.contact`) |
+| `-Dproject.package.directory=<dir>` | Write the EAR and deployment files to `<dir>` instead of `target/` (fastconnect property) |
+| `-Ddeploy.descriptor.final=<file>` | Write the `-deploy.xml` to `<file>` (fastconnect property, e.g. `…-qa-final.xml`) |
 | `-Dbw5.global.<name>=<value>` | Override individual global variable |
 | `-Dbw5.project.<name>=<value>` | Override individual project variable |
 | `-Dbw5.service.<key>=<value>` | Override individual service property (`bw[<par>]/...`) |

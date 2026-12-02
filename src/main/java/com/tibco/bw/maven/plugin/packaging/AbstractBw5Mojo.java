@@ -106,6 +106,81 @@ public abstract class AbstractBw5Mojo extends AbstractMojo {
         return legacy != null ? legacy : "";
     }
 
+    /** fastconnect property: directory the deliverables (EAR, deployment files) are written to. */
+    static final String PACKAGE_DIRECTORY_PROPERTY = "project.package.directory";
+    /** fastconnect property: path of the final deployment descriptor (our {@code -deploy.xml}). */
+    static final String DEPLOY_DESCRIPTOR_FINAL_PROPERTY = "deploy.descriptor.final";
+
+    /**
+     * Directory the deliverables go to: {@code project.package.directory} when the build defines
+     * it (as poms written for the fastconnect plugin do), otherwise
+     * {@code ${project.build.directory}}.
+     */
+    protected File packageDirectory() {
+        String value = getAllMavenProperties().get(PACKAGE_DIRECTORY_PROPERTY);
+        File dir = resolvePackageDirectory(value, project.getBasedir(),
+                new File(project.getBuild().getDirectory()));
+        if (value != null && !isUsablePath(value)) {
+            getLog().warn(PACKAGE_DIRECTORY_PROPERTY + " is '" + value
+                    + "', which is not a usable path - writing to " + dir.getPath());
+        }
+        return dir;
+    }
+
+    /**
+     * The AppManage deployment XML: {@code deploy.descriptor.final} when the build defines it,
+     * otherwise {@code <packageDir>/<finalName>-deploy.xml}.
+     */
+    protected File deployXmlFile(File packageDir, String finalName) {
+        String value = getAllMavenProperties().get(DEPLOY_DESCRIPTOR_FINAL_PROPERTY);
+        File out = resolveDeployXmlFile(value, project.getBasedir(), packageDir, finalName);
+        if (value != null && !isUsablePath(expandPackageDirectory(value, packageDir))) {
+            getLog().warn(DEPLOY_DESCRIPTOR_FINAL_PROPERTY + " is '" + value
+                    + "', which is not a usable path - writing to " + out.getPath());
+        }
+        return out;
+    }
+
+    /** Creates the directory a file is about to be written to. */
+    protected static void ensureParentDir(File file) throws MojoExecutionException {
+        File dir = file.getAbsoluteFile().getParentFile();
+        if (dir != null && !dir.mkdirs() && !dir.isDirectory()) {
+            throw new MojoExecutionException("Failed to create directory: " + dir.getAbsolutePath());
+        }
+    }
+
+    static File resolvePackageDirectory(String value, File basedir, File buildDir) {
+        return isUsablePath(value) ? absolute(value.trim(), basedir) : buildDir;
+    }
+
+    static File resolveDeployXmlFile(String value, File basedir, File packageDir, String finalName) {
+        if (value != null) {
+            String expanded = expandPackageDirectory(value, packageDir);
+            if (isUsablePath(expanded)) {
+                return absolute(expanded.trim(), basedir);
+            }
+        }
+        return new File(packageDir, finalName + "-deploy.xml");
+    }
+
+    /**
+     * Fills in {@code ${project.package.directory}} when the pom uses it without defining it,
+     * the way fastconnect's own default did.
+     */
+    private static String expandPackageDirectory(String value, File packageDir) {
+        return value.replace("${" + PACKAGE_DIRECTORY_PROPERTY + "}", packageDir.getPath());
+    }
+
+    /** Set, not blank and with no {@code ${...}} Maven could not resolve. */
+    private static boolean isUsablePath(String value) {
+        return value != null && !value.contains("${") && value.chars().anyMatch(c -> c > ' ');
+    }
+
+    private static File absolute(String path, File basedir) {
+        File f = new File(path);
+        return f.isAbsolute() || basedir == null ? f : new File(basedir, path);
+    }
+
     protected Map<String, String> getAllMavenProperties() {
         Map<String, String> props = new LinkedHashMap<>();
         Properties pomProps = project.getProperties();
