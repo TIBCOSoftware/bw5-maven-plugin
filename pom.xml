@@ -78,6 +78,18 @@
             <version>2.14.0</version>
         </dependency>
 
+        <!-- check-image goal: docker save tarballs and contribution.json / JSON report -->
+        <dependency>
+            <groupId>org.apache.commons</groupId>
+            <artifactId>commons-compress</artifactId>
+            <version>1.26.1</version>
+        </dependency>
+        <dependency>
+            <groupId>com.fasterxml.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+            <version>2.17.1</version>
+        </dependency>
+
         <!-- PDF generation (OpenHTMLtoPDF + SVG support via Batik) -->
         <dependency>
             <groupId>com.openhtmltopdf</groupId>
