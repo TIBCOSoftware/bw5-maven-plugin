@@ -6,7 +6,7 @@
 
     <groupId>com.tibco.bw</groupId>
     <artifactId>bw5-maven-plugin</artifactId>
-    <version>1.0.0-SNAPSHOT</version>
+    <version>0.1.0</version>
     <packaging>maven-plugin</packaging>
 
     <name>TIBCO BusinessWorks 5 Maven Plugin</name>
