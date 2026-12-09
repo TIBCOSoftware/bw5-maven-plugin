@@ -87,8 +87,8 @@ public final class DirectoryImageFs implements ImageFs {
         Path d = toLocal(dir);
         if (Files.isDirectory(d)) {
             try (Stream<Path> s = Files.list(d)) {
-                s.forEach(c -> names.add(c.getFileName().toString()));
-            } catch (IOException e) {
+                s.forEach(c -> names.add(String.valueOf(c.getFileName())));
+            } catch (IOException ignored) {
                 // unreadable directory: treated as empty
             }
         }

@@ -378,7 +378,7 @@ public final class Checker {
         r.javaClasses.sort(Comparator.comparing((Report.JavaClassItem j) -> j.status != Status.MISSING)
                 .thenComparing(j -> j.className));
         for (EarModel.UnresolvedSetting u : ear.unresolved) {
-            r.add(Severity.WARNING, "java", "Cannot verify " + u.kind.name().toLowerCase().replace('_', ' ') + " '"
+            r.add(Severity.WARNING, "java", "Cannot verify " + u.kind.name().toLowerCase(java.util.Locale.ROOT).replace('_', ' ') + " '"
                     + u.configuredValue + "' of " + u.origin + ": its value depends on the deployment");
         }
     }

@@ -37,7 +37,7 @@ import java.util.stream.Stream;
  * from its registry when it is not available locally) or a {@code docker save} tarball
  * ({@code bw5.imageCheck.imageArchive}). Plugin and adapter contributions that the container
  * would receive at start-up can be given as plain zips available on disk
- * ({@code bw5.imageCheck.contribsDir} / {@code bw5.imageCheck.contribZips}) or as a full
+ * ({@code bw5.imageCheck.contribsDir} / the {@code contribZips} list) or as a full
  * artifacts directory ({@code bw5.imageCheck.artifactsDir}).</p>
  */
 @Mojo(
@@ -161,7 +161,7 @@ public class CheckImageMojo extends AbstractBw5Mojo {
                 throw new IOException("bw5.imageCheck.contribsDir is not a directory: " + contribsDir);
             }
             try (Stream<Path> s = Files.list(contribsDir.toPath())) {
-                zips.addAll(s.filter(p -> p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".zip"))
+                zips.addAll(s.filter(p -> String.valueOf(p.getFileName()).toLowerCase(Locale.ROOT).endsWith(".zip"))
                         .sorted().collect(Collectors.toList()));
             }
         }

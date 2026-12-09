@@ -62,7 +62,7 @@ public final class JdkClasses implements AutoCloseable {
                     return "Java " + l.substring("JAVA_VERSION=".length()).replace("\"", "");
                 }
             }
-        } catch (IOException e) {
+        } catch (IOException ignored) {
             // no release file
         }
         return "version unknown";
@@ -91,8 +91,8 @@ public final class JdkClasses implements AutoCloseable {
             return out;
         }
         try (Stream<Path> s = Files.list(dir)) {
-            s.forEach(p -> out.add(p.getFileName().toString()));
-        } catch (IOException e) {
+            s.forEach(p -> out.add(String.valueOf(p.getFileName())));
+        } catch (IOException ignored) {
             // treated as not found
         }
         return out;
@@ -111,7 +111,7 @@ public final class JdkClasses implements AutoCloseable {
         if (jrt != null) {
             try {
                 jrt.close();
-            } catch (UnsupportedOperationException e) {
+            } catch (UnsupportedOperationException ignored) {
                 // the default jrt file system cannot be closed
             }
         }

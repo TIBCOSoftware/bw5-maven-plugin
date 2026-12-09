@@ -48,24 +48,21 @@ public final class ImageChecker {
             throw new IllegalArgumentException("Exactly one of docker image, image archive or root directory is required");
         }
         Path temp = o.tempDir != null ? o.tempDir : Path.of(System.getProperty("java.io.tmpdir"));
-        String source;
+        String base;
         LoadedImage image;
         if (o.dockerImage != null) {
-            source = "docker image " + o.dockerImage;
+            base = "docker image " + o.dockerImage;
             image = ImageLoader.fromDockerImage(o.dockerImage, temp);
         } else if (o.imageArchive != null) {
-            source = "image archive " + o.imageArchive;
+            base = "image archive " + o.imageArchive;
             image = ImageLoader.fromArchive(o.imageArchive, temp);
         } else {
-            source = "root directory " + o.rootDirectory;
+            base = "root directory " + o.rootDirectory;
             image = ImageLoader.fromRootDirectory(o.rootDirectory);
         }
-        if (o.artifactsDir != null) {
-            source += " + artifacts " + o.artifactsDir;
-        }
-        if (!o.contribZips.isEmpty()) {
-            source += " + " + o.contribZips.size() + " contribution zip(s)";
-        }
+        String source = base
+                + (o.artifactsDir != null ? " + artifacts " + o.artifactsDir : "")
+                + (o.contribZips.isEmpty() ? "" : " + " + o.contribZips.size() + " contribution zip(s)");
         try (LoadedImage img = image) {
             RuntimeInventory inv = RuntimeInventory.build(img, o.artifactsDir, o.contribZips, o.tibcoHome);
             EarModel ear = readEar(o, inv);

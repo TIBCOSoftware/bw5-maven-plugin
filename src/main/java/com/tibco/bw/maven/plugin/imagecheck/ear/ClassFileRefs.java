@@ -61,15 +61,13 @@ public final class ClassFileRefs {
                         in.readUnsignedShort();
                     }
                     break;
-                case 3:
-                case 4:
-                    in.readInt();
-                    break;
                 case 5:
                 case 6:
                     in.readLong();
                     i++;
                     break;
+                case 3:
+                case 4:
                 case 9:
                 case 10:
                 case 11:

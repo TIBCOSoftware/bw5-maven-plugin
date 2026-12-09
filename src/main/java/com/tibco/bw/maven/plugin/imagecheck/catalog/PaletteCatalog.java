@@ -68,11 +68,12 @@ public final class PaletteCatalog {
     private static Map<String, String[]> load() {
         Map<String, String[]> m = new HashMap<>();
         try (InputStream in = PaletteCatalog.class.getResourceAsStream(
-                "/com/tibco/bw/maven/plugin/imagecheck/known-palette-types.tsv")) {
-            if (in == null) {
+                "/com/tibco/bw/maven/plugin/imagecheck/known-palette-types.tsv");
+                BufferedReader r = in == null ? null
+                        : new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
+            if (r == null) {
                 return m;
             }
-            BufferedReader r = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
             String line;
             while ((line = r.readLine()) != null) {
                 if (line.startsWith("#") || line.isEmpty()) {

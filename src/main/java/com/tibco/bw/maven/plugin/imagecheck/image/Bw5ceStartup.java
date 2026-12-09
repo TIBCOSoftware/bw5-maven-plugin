@@ -181,7 +181,7 @@ public final class Bw5ceStartup {
      */
     public void applyZips(OverlayImageFs fs, String tibcoHome, List<Path> zips, Result r) throws IOException {
         for (Path zip : zips) {
-            String file = zip.getFileName().toString();
+            String file = String.valueOf(zip.getFileName());
             String name = file.toLowerCase(Locale.ROOT).endsWith(".zip") ? file.substring(0, file.length() - 4) : file;
             byte[] data = Files.readAllBytes(zip);
             String adapterDir = adapterTopDirectory(data);

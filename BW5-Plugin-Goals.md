@@ -12,6 +12,7 @@ User-facing reference for all plugin goals. Describes what each goal does, the p
 | [`bwear`](#bwear) | Packages the project as a deployable EAR | `package` |
 | [`bw5module`](#bw5module) | Packages a library as a projlib | `package` |
 | [`validate`](#validate) | Validates project structure and integrity | `verify` |
+| [`check-image`](#check-image) | Checks that a container image provides what the EAR needs | `verify` |
 | [`deploy-config`](#deploy-config) | Generates environment-specific deployment configuration files | `generate-resources` |
 | [`site`](#site) | Generates an HTML documentation site | `site` |
 | [`run`](#run) | Runs the BW5 application locally | _(standalone)_ |
@@ -222,6 +223,76 @@ mvn verify \
 
 # Quick validation without XPath checking (faster)
 mvn verify -Dbw5.validate.skipXPath=true
+```
+
+---
+
+## `check-image`
+
+Checks, without running anything, that a container image provides everything the application EAR needs at runtime, so an incomplete image is caught in the build instead of when the container starts. The EAR and the image are inspected statically (archive entries, class names, palette descriptors).
+
+**What it checks:**
+- Activity classes and palette types used by the processes and shared resources are provided by a plugin on the engine classpath
+- Activities saved by Designer without their palette (`*MISSING: ...`)
+- Adapters needed by each AAR are installed, and (BW5 container base image) that the start-up script would start them
+- Classes used by custom Java code (Java Code, Java Method, Java To XML, Java Global Instance, custom functions), JDBC drivers and JNDI context factories: in the EAR, the image Java runtime or the engine classpath
+- Alias library jars
+- Plugins installed but not used by the EAR (reported, not an error)
+
+**Base image** (set exactly one): a local Docker image (`bw5.imageCheck.image`, pulled from its registry when Docker does not have it) or a tarball made with `docker save` (`bw5.imageCheck.imageArchive`).
+
+**Contributions.** The base image receives plugins and adapters at start-up. To check an image together with the contributions it will get, give them as plain zips available on disk, no `contribution.json` needed (`bw5.imageCheck.contribsDir` for every `*.zip` of a folder, or the `contribZips` list), or give the whole artifacts folder (`bw5.imageCheck.artifactsDir`, with `contribs/<name>/contribution.json` and `supplements/`). A zip holding `<name>/<version>/bin/...` is installed as an adapter, any other zip as a plugin, as the start-up script does. Only one adapter is started per image, so give the zips of one adapter per run. Supplements are only read from `artifactsDir`.
+
+> **When to use:** In CI after `bwear`, to stop a pipeline before publishing an application whose base image lacks a plugin, adapter or library.
+
+### Parameters
+
+| Parameter | Maven property | Default | Description |
+|---|---|---|---|
+| `image` | `bw5.imageCheck.image` | | Image reference, local or remote |
+| `imageArchive` | `bw5.imageCheck.imageArchive` | | `docker save` tarball (Docker or OCI layout) |
+| `ear` | `bw5.imageCheck.ear` | `<finalName>.ear` in the package directory | EAR to check |
+| `contribsDir` | `bw5.imageCheck.contribsDir` | | Folder with plugin / adapter zips |
+| `contribZips` | _(none; list in the pom)_ | | Individual zips, added to those of `contribsDir` |
+| `artifactsDir` | `bw5.imageCheck.artifactsDir` | | Folder mounted on `/app/artifacts` |
+| `imageTibcoHome` | `bw5.imageCheck.tibcoHome` | `TIBCO_HOME` of the image, else `/opt/tibco` | TIBCO home inside the image |
+| `tempDir` | `bw5.imageCheck.tempDir` | `java.io.tmpdir` | Where the image is unpacked temporarily |
+| `jsonReport` | `bw5.imageCheck.jsonReport` | | Also write the report as JSON |
+| `verbose` | `bw5.imageCheck.verbose` | `false` | List every type, Java runtime class and classpath entry |
+| `failOnError` | `bw5.imageCheck.failOnError` | `true` | Fail the build when something is missing; when `false` it is logged as a warning |
+| `failOnWarning` | `bw5.imageCheck.failOnWarning` | `false` | Fail the build on warnings too |
+| `skipImageCheck` | `bw5.imageCheck.skip` | `false` | Skip this goal (`bw5.skip` also skips it) |
+
+Layouts: with the BW5 container base image (detected by `/scripts/start.sh` and `/scripts/artifactshandler.sh`) what the start-up scripts do is replayed before checking; with a standard TIBCO installation under `/opt/tibco` the products are read as installed. Only presence is checked, not versions. The Java runtime classes are read from the image JRE when the JVM running Maven is at least as recent as it; otherwise the JVM running Maven is used and the report says so.
+
+### Examples
+
+```bash
+# Local image plus the contributions the container will receive
+mvn bw5:check-image \
+  -Dbw5.imageCheck.image=my-bw5-base:1.0 \
+  -Dbw5.imageCheck.contribsDir=/data/contribs
+
+# Image exported by the pipeline, JSON report, do not fail the build
+mvn bw5:check-image \
+  -Dbw5.imageCheck.imageArchive=target/base-image.tar \
+  -Dbw5.imageCheck.jsonReport=target/image-check.json \
+  -Dbw5.imageCheck.failOnError=false
+```
+
+To run it with the build, bind it in the project `pom.xml`:
+
+```xml
+<execution>
+  <id>check-image</id>
+  <goals><goal>check-image</goal></goals>
+  <configuration>
+    <image>my-bw5-base:1.0</image>
+    <contribZips>
+      <contribZip>/data/contribs/adadb_7.3.2.zip</contribZip>
+    </contribZips>
+  </configuration>
+</execution>
 ```
 
 ---
