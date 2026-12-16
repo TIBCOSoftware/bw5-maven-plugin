@@ -323,6 +323,11 @@ file and as a build warning pointing at `statefulset`. They are hints only: the 
 chosen for you. `bwear` looks at every packaged process, projlibs included; `deploy-config` at
 the project's own `.process` files.
 
+The runtime settings of the chart — `engine`, `adapters`, `logging`, `shutdown` and `otel` — are
+listed after `appConfig` as a commented reference, with the environment variable each key sets.
+All of them are unset in the chart, so none is enabled: uncomment what you need (the chart's
+schema rejects wrong types and unknown keys).
+
 ```bash
 mvn package -Dbw5.image.repository=registry.example.com/apps/my-app -Dbw5.image.tag=1.0.0
 helm install my-app <bw5-containers>/charts/bw5-app -f target/my-app-1.0.0-SNAPSHOT-values-standalone.yaml
