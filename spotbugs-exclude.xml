@@ -67,4 +67,14 @@
         <Method name="~build.*Index"/>
     </Match>
 
+    <!--
+        check-image goal: the report / inventory / EAR model classes are plain data holders
+        with public fields, serialised to JSON by reflection (Jackson) and read by the text
+        report; the Options class is filled by the mojo (and by tests). Not a shared API.
+    -->
+    <Match>
+        <Bug pattern="URF_UNREAD_PUBLIC_OR_PROTECTED_FIELD,UWF_UNWRITTEN_PUBLIC_OR_PROTECTED_FIELD,PA_PUBLIC_MUTABLE_OBJECT_ATTRIBUTE,PA_PUBLIC_PRIMITIVE_ATTRIBUTE,EI_EXPOSE_REP,EI_EXPOSE_REP2"/>
+        <Class name="~com\.tibco\.bw\.maven\.plugin\.imagecheck\..*"/>
+    </Match>
+
 </FindBugsFilter>

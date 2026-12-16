@@ -22,6 +22,7 @@ Maven plugin for **TIBCO BusinessWorks 5.x** that provides full application life
    - [bw5:bwear](#bw5bwear)
    - [bw5:bw5module](#bw5bw5module)
    - [bw5:deploy-config](#bw5deploy-config)
+   - [bw5:check-image](#bw5check-image)
    - [bw5:designer-setup](#bw5designer-setup)
    - [bw5:run](#bw5run)
    - [bw5:site](#bw5site)
@@ -322,6 +323,11 @@ file and as a build warning pointing at `statefulset`. They are hints only: the 
 chosen for you. `bwear` looks at every packaged process, projlibs included; `deploy-config` at
 the project's own `.process` files.
 
+The runtime settings of the chart — `engine`, `adapters`, `logging`, `shutdown` and `otel` — are
+listed after `appConfig` as a commented reference, with the environment variable each key sets.
+All of them are unset in the chart, so none is enabled: uncomment what you need (the chart's
+schema rejects wrong types and unknown keys).
+
 ```bash
 mvn package -Dbw5.image.repository=registry.example.com/apps/my-app -Dbw5.image.tag=1.0.0
 helm install my-app <bw5-containers>/charts/bw5-app -f target/my-app-1.0.0-SNAPSHOT-values-standalone.yaml
@@ -529,6 +535,29 @@ it writes has no `<services>` block (that comes from `bw5:bwear`). When `service
 `-services.properties` produced by a prior `bw5:bwear` run — run `package` first.
 
 See [Property Override Model](#property-override-model) for full details.
+
+---
+
+### bw5:check-image
+
+Checks, without running anything, that a container image provides everything the EAR needs at runtime (plugins and palettes, activity classes, adapters, classes used by custom Java code, JDBC drivers, alias libraries), so an incomplete image fails the build instead of the container start-up.
+
+The base is a local Docker image (pulled from its registry if Docker does not have it) or a `docker save` tarball. Plugin and adapter contributions the container will receive can be given as plain zips available on disk, with no `contribution.json` needed.
+
+```bash
+# Local or remote image plus the contribution zips of a folder
+mvn bw5:check-image \
+    -Dbw5.imageCheck.image=my-bw5-base:1.0 \
+    -Dbw5.imageCheck.contribsDir=/data/contribs
+
+# Image exported as a tarball, JSON report, log problems without failing the build
+mvn bw5:check-image \
+    -Dbw5.imageCheck.imageArchive=target/base-image.tar \
+    -Dbw5.imageCheck.jsonReport=target/image-check.json \
+    -Dbw5.imageCheck.failOnError=false
+```
+
+By default it checks `<finalName>.ear` of the package directory, so run it after `bw5:bwear` (or bind it to `verify`). Only presence is checked, not versions. See [BW5-Plugin-Goals.md](BW5-Plugin-Goals.md#check-image) for every parameter.
 
 ---
 

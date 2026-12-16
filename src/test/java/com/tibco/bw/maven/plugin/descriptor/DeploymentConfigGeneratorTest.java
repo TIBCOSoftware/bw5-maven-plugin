@@ -948,4 +948,61 @@ public class DeploymentConfigGeneratorTest {
         assertTrue(stateful, stateful.contains("# Mount a volumeClaimTemplate (bwapp.volumeMounts)"));
         assertFalse(stateful.contains("# -Dbw5.workload=statefulset"));
     }
+
+    /** Top-level keys of a YAML text, commented out or not ({@code # key:} at column 0). */
+    private static java.util.Set<String> topLevelKeys(String yaml, boolean commented) {
+        java.util.Set<String> keys = new java.util.TreeSet<>();
+        java.util.regex.Matcher m = java.util.regex.Pattern
+            .compile(commented ? "(?m)^# ([a-zA-Z]+):" : "(?m)^([a-zA-Z]+):").matcher(yaml);
+        while (m.find()) keys.add(m.group(1));
+        // the header comments name appProps and appSecrets, which are real keys
+        keys.remove("appProps");
+        keys.remove("appSecrets");
+        return keys;
+    }
+
+    private static final List<String> RUNTIME_SECTIONS =
+        Arrays.asList("adapters", "engine", "logging", "otel", "shutdown");
+
+    @Test
+    public void standaloneDocumentsTheRuntimeSettingsOfTheChartWithoutEnablingAny() throws Exception {
+        String yaml = readStandalone(Boolean.FALSE, new ArrayList<>(), new ArrayList<>());
+        assertEquals(RUNTIME_SECTIONS, new ArrayList<>(topLevelKeys(yaml, true)));
+        for (String section : RUNTIME_SECTIONS) {
+            assertFalse(section + " must stay off by default",
+                topLevelKeys(yaml, false).contains(section));
+        }
+        for (String key : Arrays.asList("traOpts", "javaOpts", "threadCount", "starterProcesses",
+                "allowPartialStartup", "overrides", "toFile", "killJobTimeoutSeconds",
+                "adapterTimeoutSeconds", "tracesEndpoint", "logsEnabled")) {
+            assertTrue(key, yaml.contains("  " + key + ":"));
+        }
+        assertTrue(yaml, yaml.contains("BW_OTEL_LOGS_ENABLED"));
+    }
+
+    @Test
+    public void standaloneRuntimeSettingsAreKeysTheChartKnows() throws Exception {
+        // Guards against drifting from the chart: every documented key must exist in its
+        // values.yaml. Needs the bw5-containers checkout next to this repository.
+        File chart = new File(System.getProperty("bw5.containers.chart",
+            "../bw5-containers/charts/bw5-app/values.yaml"));
+        org.junit.Assume.assumeTrue("chart not available: " + chart, chart.isFile());
+        String values = new String(Files.readAllBytes(chart.toPath()), StandardCharsets.UTF_8);
+        String yaml = readStandalone(Boolean.FALSE, new ArrayList<>(), new ArrayList<>());
+        String section = null;
+        for (String line : yaml.split("\n")) {
+            java.util.regex.Matcher top = java.util.regex.Pattern.compile("^# ([a-zA-Z]+):").matcher(line);
+            if (top.find()) {
+                section = top.group(1);
+                assertTrue(section, values.contains("\n" + section + ":"));
+                continue;
+            }
+            java.util.regex.Matcher key = java.util.regex.Pattern.compile("^#   ([a-zA-Z]+):").matcher(line);
+            if (section != null && key.find()) {
+                assertTrue(section + "." + key.group(1),
+                    values.contains("\n  " + key.group(1) + ":"));
+            }
+        }
+        assertTrue(RUNTIME_SECTIONS.contains(section));
+    }
 }

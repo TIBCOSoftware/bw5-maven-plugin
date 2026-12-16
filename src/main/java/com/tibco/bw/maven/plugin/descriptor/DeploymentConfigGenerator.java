@@ -1160,7 +1160,9 @@ public class DeploymentConfigGenerator {
      * are not nested under their {@code .substvar} file (the file only shows as a comment),
      * and only {@code image}, {@code workload}/{@code statefulset} (when set), {@code appConfig},
      * {@code appProps} and {@code appSecrets} are written; everything else stays with the chart
-     * defaults or the deployer's own values file.</p>
+     * defaults or the deployer's own values file. The runtime settings of the chart ({@code engine},
+     * {@code adapters}, {@code logging}, {@code shutdown}, {@code otel}) follow {@code appConfig}
+     * as a commented reference.</p>
      *
      * <p>The image is always written, so the file installs as it is and shows what to change:
      * without a repository a placeholder ({@value #PLACEHOLDER_REGISTRY}{@code <appName>}) is
@@ -1249,6 +1251,8 @@ public class DeploymentConfigGenerator {
         }
         sb.append("\n");
 
+        appendRuntimeSettings(sb);
+
         List<String> skipped = new ArrayList<>();
         appendFlatYamlSection(sb, "appProps", props, skipped);
         sb.append("\n");
@@ -1256,6 +1260,65 @@ public class DeploymentConfigGenerator {
 
         write(outputFile, sb.toString());
         return skipped;
+    }
+
+    /**
+     * The runtime settings of the {@code bw5-app} chart ({@code engine}, {@code adapters},
+     * {@code logging}, {@code shutdown}, {@code otel}) as a commented reference. Every one of
+     * them defaults to "not set" in the chart, so the file keeps them out until the deployer
+     * uncomments what it needs; the schema of the chart rejects wrong types and unknown keys.
+     */
+    private static void appendRuntimeSettings(StringBuilder sb) {
+        String[] lines = {
+            "Runtime settings of the chart, all unset by default (the engine and the buildpack",
+            "keep their own defaults). Uncomment what you need; each key is passed to the",
+            "container as the environment variable named in its comment.",
+            "",
+            "engine:",
+            "  traOpts: []               # BW_TRA_OPTS, \"key=value\" items, no \";\" inside, logged at start-up",
+            "  javaOpts: []              # BW_JAVA_OPTS, e.g. -XX:+UseG1GC",
+            "  threadCount: 8            # BW_ENGINE_THREADCOUNT",
+            "  stepCount: 1000           # BW_ENGINE_STEPCOUNT",
+            "  memorySavingMode: true    # ENABLE_MEMORY_SAVING_MODE",
+            "  name: MyEngine            # BW_ENGINE_NAME",
+            "  starterProcesses:         # BW_ENABLE_STARTER_PROCESSES / BW_DISABLE_STARTER_PROCESSES",
+            "    enable: []              #   e.g. Processes/Timer.process",
+            "    disable: []",
+            "",
+            "adapters:                   # only for an EAR with an adapter archive (appConfig.adapterApp)",
+            "  traOpts: []               # ADAPTER_TRA_OPTS",
+            "  allowPartialStartup: false  # ADAPTER_ALLOW_PARTIAL_STARTUP",
+            "  supervise: true           # BW_SUPERVISE_ADAPTERS",
+            "  parallelStartup: false    # BW_ADAPTER_PARALLEL_STARTUP",
+            "  maxRamPercentage: 80      # ADAPTER_MAX_RAM_PERCENTAGE",
+            "  initTimeoutSeconds: 120   # ADAPTER_INIT_TIMEOUT, inside the startupProbe budget",
+            "",
+            "logging:",
+            "  overrides: {}             # BW_LOGGER_OVERRIDES, logger -> TRACE|DEBUG|INFO|WARN|ERROR|FATAL|OFF|ALL",
+            "  #  root: INFO",
+            "  toFile: false             # BW_LOG_TO_FILE",
+            "",
+            "shutdown:                   # the chart fails when these add up to more than terminationGracePeriodSeconds",
+            "  killJobTimeoutSeconds: 20   # BW_KILL_JOB_TIMEOUT_SECONDS",
+            "  waitForCheckpoint: false  # BW_WAIT_FOR_CHECKPOINT, needs killJobTimeoutSeconds",
+            "  drainDelaySeconds: 5      # BW_SHUTDOWN_DRAIN_DELAY",
+            "  settleDelaySeconds: 5     # BW_SHUTDOWN_SETTLE_DELAY",
+            "  adapterTimeoutSeconds: 15 # ADAPTER_SHUTDOWN_TIMEOUT",
+            "",
+            "otel:",
+            "  enabled: true",
+            "  serviceName: \"\"          # OTEL_SERVICE_NAME, default <release>.<namespace>",
+            "  tracesEndpoint: http://otel-collector.observability:4317",
+            "  metricsEndpoint: http://otel-collector.observability:4317",
+            "  logsEndpoint: http://otel-collector.observability:4318/v1/logs   # OTLP/HTTP only",
+            "  tracesEnabled: true       # BW_OTEL_TRACES_ENABLED",
+            "  metricsEnabled: true      # BW_OTEL_METRICS_ENABLED",
+            "  logsEnabled: true         # BW_OTEL_LOGS_ENABLED, needs tracesEnabled",
+        };
+        for (String line : lines) {
+            sb.append(line.isEmpty() ? "#" : "# " + line).append("\n");
+        }
+        sb.append("\n");
     }
 
     /**
