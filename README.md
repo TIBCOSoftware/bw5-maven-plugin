@@ -22,6 +22,7 @@ Maven plugin for **TIBCO BusinessWorks 5.x** that provides full application life
    - [bw5:bwear](#bw5bwear)
    - [bw5:bw5module](#bw5bw5module)
    - [bw5:deploy-config](#bw5deploy-config)
+   - [bw5:ear-config](#bw5ear-config)
    - [bw5:designer-setup](#bw5designer-setup)
    - [bw5:run](#bw5run)
    - [bw5:site](#bw5site)
@@ -529,6 +530,44 @@ it writes has no `<services>` block (that comes from `bw5:bwear`). When `service
 `-services.properties` produced by a prior `bw5:bwear` run — run `package` first.
 
 See [Property Override Model](#property-override-model) for full details.
+
+---
+
+### bw5:ear-config
+
+Generates the deployment files from an EAR that is already built — by `buildear`, TIBCO Designer
+or `bw5:bwear` — with **no Maven project**: run it in any directory, no `pom.xml` needed.
+
+```bash
+mvn com.tibco.bw:bw5-maven-plugin:ear-config -Dbw5.ear=MyApp-1.2.0.ear
+
+# With the environment's overrides, written where a fastconnect-style job expects them
+mvn com.tibco.bw:bw5-maven-plugin:ear-config -Dbw5.ear=MyApp-1.2.0.ear \
+    -Dbw5.deployConfig.projectPropertiesFile=config/qa/MyApp-gv.properties \
+    -Dbw5.deployConfig.servicePropertiesFile=config/qa/MyApp-service.properties \
+    -Dproject.package.directory=target/package \
+    -Ddeploy.descriptor.final=target/package/MyApp-1.2.0-qa-final.xml
+```
+
+It writes the same files as `bw5:bwear` (`-deploy.xml`, `-deploy.properties`,
+`-services.properties`, `-values.yaml`, `-values-standalone.yaml`) to `target/`, named after the
+EAR file, and takes the same properties: the `bw5.generate*` switches, the
+[property override model](#property-override-model) (`bw5.deployConfig.*`, `bw5.global.*`,
+`bw5.project.*`, `bw5.service.*`), `bw5.deploy.description`/`contact`, `bw5.image.*`,
+`bw5.workload`, `project.package.directory` and `deploy.descriptor.final`.
+
+The model is read from the EAR's deployment descriptors, as AppManage does when it exports a
+configuration from an EAR: the global variables from the EAR's `TIBCO.xml`, the processes with a
+starter and the runtime variables from each PAR's, the adapter type, SDK properties and runtime
+variables from each AAR's, with the services in the EAR's module order. The local-state hints of
+the `-values-standalone.yaml` come from the processes inside the PARs.
+
+| Parameter | Maven property | Default | Description |
+|---|---|---|---|
+| `ear` | `bw5.ear` | — (required) | The EAR to read |
+| `finalName` | `bw5.ear.finalName` | _(EAR file name)_ | Base name of the generated files |
+| `appVersion` | `bw5.ear.appVersion` | _(from the file name)_ | Version in the files' headers and default image tag: what follows `<application>-` in the EAR file name (`MyApp-1.2.0.ear` → `1.2.0`), otherwise `1.0.0` |
+| `currentValues` | `bw5.ear.currentValues` | _(none)_ | XML exported by AppManage from the Administrator (the application configuration). Its global variable values replace the EAR's in every generated file; variables it lacks keep the EAR's value, and a password it has empty keeps the EAR's too. Explicit `bw5.deployConfig.*` / `bw5.global.*` overrides still win |
 
 ---
 

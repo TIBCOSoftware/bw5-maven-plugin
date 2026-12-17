@@ -118,13 +118,17 @@ public abstract class AbstractBw5Mojo extends AbstractMojo {
      */
     protected File packageDirectory() {
         String value = getAllMavenProperties().get(PACKAGE_DIRECTORY_PROPERTY);
-        File dir = resolvePackageDirectory(value, project.getBasedir(),
-                new File(project.getBuild().getDirectory()));
+        File dir = resolvePackageDirectory(value, project.getBasedir(), buildDirectory());
         if (value != null && !isUsablePath(value)) {
             getLog().warn(PACKAGE_DIRECTORY_PROPERTY + " is '" + value
                     + "', which is not a usable path - writing to " + dir.getPath());
         }
         return dir;
+    }
+
+    /** {@code ${project.build.directory}}; overridden where there may be no project. */
+    protected File buildDirectory() {
+        return new File(project.getBuild().getDirectory());
     }
 
     /**

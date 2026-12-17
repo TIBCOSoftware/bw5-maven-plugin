@@ -55,6 +55,13 @@ public class DeploymentConfigGenerator {
         /** Entry-point processes (starters only). */
         public final List<ProcessEntry> processes;
 
+        /**
+         * The service's runtime variables (name, design-time value) in the order its PAR lists
+         * them, when read from a built EAR. Null to derive them from the service-settable global
+         * variables (sorted, as {@code bw5:bwear} writes them into its PARs).
+         */
+        public List<String[]> runtimeVariables;
+
         public ServiceModel(String parFileName, List<ProcessEntry> processes) {
             this.parFileName = parFileName;
             this.processes = processes != null ? processes : new ArrayList<>();
@@ -108,6 +115,13 @@ public class DeploymentConfigGenerator {
         public final String productType;
         /** Adapter SDK properties in AppManage order. */
         public final List<TibcoXmlGenerator.SdkProperty> sdkProperties;
+
+        /**
+         * The adapter's runtime variables (name, design-time value) in the order its AAR lists
+         * them, when read from a built EAR. Null to derive them from the service-settable global
+         * variables.
+         */
+        public List<String[]> runtimeVariables;
 
         public AdapterServiceModel(String aarFileName, String productType,
                 List<TibcoXmlGenerator.SdkProperty> sdkProperties) {
@@ -234,6 +248,28 @@ public class DeploymentConfigGenerator {
             List<ServiceModel> services,
             List<AdapterServiceModel> adapters,
             Map<String, String> serviceProps) throws IOException {
+        generateDeployXml(outputFile, appName, appVersion, description, contact, globalVars,
+            services, adapters, serviceProps, null);
+    }
+
+    /**
+     * As above, listing the services in {@code moduleOrder} — the {@code Modules} of an EAR's
+     * {@code TIBCO.xml}, which is the order AppManage exports them in. Services it does not name
+     * keep the default order (PARs, then AARs) after the ones it does.
+     *
+     * @param moduleOrder PAR/AAR file names in EAR order; null or empty for the default order
+     */
+    public void generateDeployXml(
+            File outputFile,
+            String appName,
+            String appVersion,
+            String description,
+            String contact,
+            List<SubstVarParser.GlobalVariable> globalVars,
+            List<ServiceModel> services,
+            List<AdapterServiceModel> adapters,
+            Map<String, String> serviceProps,
+            List<String> moduleOrder) throws IOException {
 
         // AppManage exports only the deployment-settable GVs at the top level and only the
         // service-settable ones per service; both flags are read from the .substvar files.
@@ -277,17 +313,32 @@ public class DeploymentConfigGenerator {
         boolean hasAdapters = adapters != null && !adapters.isEmpty();
         if (hasBw || hasAdapters) {
             sb.append("    <services>\n");
+            // Each service rendered on its own, then laid out in module order.
+            List<String> names = new ArrayList<>();
+            List<String> blocks = new ArrayList<>();
             if (hasBw) {
                 for (ServiceModel svc : services) {
-                    appendServiceBw(sb, svc, runtimeVars, flat);
+                    StringBuilder block = new StringBuilder();
+                    appendServiceBw(block, svc,
+                            svc.runtimeVariables != null ? asVariables(svc.runtimeVariables) : runtimeVars,
+                            svc.runtimeVariables != null, flat);
+                    names.add(svc.parFileName);
+                    blocks.add(block.toString());
                 }
             }
             if (hasAdapters) {
                 List<SubstVarParser.GlobalVariable> adapterRuntimeVars =
                     serviceSettableInDeclarationOrder(globalVars);
                 for (AdapterServiceModel adapter : adapters) {
-                    appendServiceAdapter(sb, adapter, adapterRuntimeVars, flat);
+                    StringBuilder block = new StringBuilder();
+                    appendServiceAdapter(block, adapter, adapter.runtimeVariables != null
+                            ? asVariables(adapter.runtimeVariables) : adapterRuntimeVars, flat);
+                    names.add(adapter.aarFileName);
+                    blocks.add(block.toString());
                 }
+            }
+            for (int i : moduleOrderIndexes(names, moduleOrder)) {
+                sb.append(blocks.get(i));
             }
             sb.append("    </services>\n");
         }
@@ -304,7 +355,7 @@ public class DeploymentConfigGenerator {
      * fixed part. Structure (process list, runtime-variable names) comes from the model.
      */
     private void appendServiceBw(StringBuilder sb, ServiceModel svc,
-            List<SubstVarParser.GlobalVariable> runtimeVars, Map<String, String> flat) {
+            List<SubstVarParser.GlobalVariable> runtimeVars, boolean keepOrder, Map<String, String> flat) {
         String par = svc.parFileName;
         String p = "bw[" + par + "]";
         // The binding name is data-driven: after resolveServiceBindings() the flat map carries the
@@ -349,11 +400,11 @@ public class DeploymentConfigGenerator {
         sb.append("                        <checkpoint>").append(esc(flat, b + "/shutdown/checkpoint", "false")).append("</checkpoint>\n");
         sb.append("                        <timeout>").append(esc(flat, b + "/shutdown/timeout", "0")).append("</timeout>\n");
         sb.append("                    </shutdown>\n");
-        appendServiceVars(sb, "                    ", "Runtime Variables", runtimeVars,
+        appendServiceVars(sb, "                    ", "Runtime Variables", runtimeVars, keepOrder,
                 flat, b + "/variables/variable[");
         sb.append("                </binding>\n");
         sb.append("            </bindings>\n");
-        appendServiceVars(sb, "            ", "Runtime Variables", runtimeVars,
+        appendServiceVars(sb, "            ", "Runtime Variables", runtimeVars, keepOrder,
                 flat, p + "/variables[Runtime Variables]/variable[");
         appendSdkVars(sb, "            ", flat, p + "/variables[Adapter SDK Properties]/variable[");
         sb.append("            <failureCount>").append(esc(flat, p + "/failureCount", "0")).append("</failureCount>\n");
@@ -523,8 +574,9 @@ public class DeploymentConfigGenerator {
      * come from {@code flat} when present, falling back to the GV's normalised default.
      */
     private void appendServiceVars(StringBuilder sb, String indent, String blockName,
-            List<SubstVarParser.GlobalVariable> runtimeVars, Map<String, String> flat, String keyPrefix) {
-        Map<String, String> vars = new TreeMap<>();
+            List<SubstVarParser.GlobalVariable> runtimeVars, boolean keepOrder,
+            Map<String, String> flat, String keyPrefix) {
+        Map<String, String> vars = keepOrder ? new LinkedHashMap<>() : new TreeMap<>();
         for (SubstVarParser.GlobalVariable v : runtimeVars) {
             vars.put(v.name, normalizedDefault(v));
         }
@@ -700,7 +752,8 @@ public class DeploymentConfigGenerator {
         List<String[]> runtimeVars = runtimeVarPairs(serviceSettable(globalVars));
         if (adapters != null) {
             for (AdapterServiceModel adapter : adapters) {
-                putAdapterServiceDefaults(flat, adapter, runtimeVars);
+                putAdapterServiceDefaults(flat, adapter, adapter.runtimeVariables != null
+                        ? adapter.runtimeVariables : runtimeVars);
             }
         }
         if (services == null) return flat;
@@ -740,11 +793,12 @@ public class DeploymentConfigGenerator {
             flat.put(b + "/setting/java/threadStackSize", "256");
             flat.put(b + "/shutdown/checkpoint", "false");
             flat.put(b + "/shutdown/timeout", "0");
-            for (String[] kv : runtimeVars) {
+            List<String[]> svcVars = svc.runtimeVariables != null ? svc.runtimeVariables : runtimeVars;
+            for (String[] kv : svcVars) {
                 flat.put(b + "/variables/variable[" + kv[0] + "]", kv[1]);
             }
 
-            for (String[] kv : runtimeVars) {
+            for (String[] kv : svcVars) {
                 flat.put(p + "/variables[Runtime Variables]/variable[" + kv[0] + "]", kv[1]);
             }
             for (String[] kv : ADAPTER_SDK_PROPERTIES) {
@@ -1405,6 +1459,35 @@ public class DeploymentConfigGenerator {
     // -----------------------------------------------------------------------
     //  Shared helpers
     // -----------------------------------------------------------------------
+
+    /** Runtime variables read from an EAR, as plain string variables carrying their value. */
+    private static List<SubstVarParser.GlobalVariable> asVariables(List<String[]> pairs) {
+        List<SubstVarParser.GlobalVariable> vars = new ArrayList<>();
+        for (String[] kv : pairs) {
+            SubstVarParser.GlobalVariable v = new SubstVarParser.GlobalVariable();
+            v.name = kv[0];
+            v.value = kv[1];
+            v.defaultValue = kv[1];
+            v.type = "String";
+            vars.add(v);
+        }
+        return vars;
+    }
+
+    /**
+     * Indexes of {@code names} in {@code moduleOrder} order; names it does not list follow, in
+     * their own order.
+     */
+    static List<Integer> moduleOrderIndexes(List<String> names, List<String> moduleOrder) {
+        List<Integer> idx = new ArrayList<>();
+        for (int i = 0; i < names.size(); i++) idx.add(i);
+        if (moduleOrder == null || moduleOrder.isEmpty()) return idx;
+        idx.sort(Comparator.comparingInt(i -> {
+            int pos = moduleOrder.indexOf(names.get(i));
+            return pos < 0 ? Integer.MAX_VALUE : pos;
+        }));
+        return idx;
+    }
 
     /**
      * The deployment-settable global variables, i.e. the ones AppManage lists in the top-level

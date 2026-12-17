@@ -78,10 +78,17 @@ jobs:
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      # The pom carries the plugin's dependencies. Without it next to the jar, a manual
+      # install leaves Maven with no transitive dependencies (NoClassDefFoundError).
+      - name: Prepare release pom
+        run: cp pom.xml "target/bw5-maven-plugin-$VERSION.pom"
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ inputs.version }}
-          files: target/bw5-maven-plugin-${{ inputs.version }}.jar
+          files: |
+            target/bw5-maven-plugin-${{ inputs.version }}.jar
+            target/bw5-maven-plugin-${{ inputs.version }}.pom
           generate_release_notes: true
           prerelease: ${{ contains(inputs.version, '-') }}

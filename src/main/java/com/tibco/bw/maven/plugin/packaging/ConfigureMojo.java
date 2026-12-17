@@ -354,7 +354,7 @@ public class ConfigureMojo extends AbstractBw5Mojo {
                 List<String> skipped = gen.generateStandaloneValuesYaml(out, appName, appVersion,
                         settings, vars);
                 getLog().info("Generated standalone    : " + out.getName());
-                BwEarMojo.warnPodState(getLog(), settings.stateHints, workload, out);
+                AbstractDeployConfigMojo.warnPodState(getLog(), settings.stateHints, workload, out);
                 for (String name : skipped) {
                     getLog().warn("Global variable '" + name + "' is not a valid ConfigMap key once"
                             + " encoded; left commented out in " + out.getName());

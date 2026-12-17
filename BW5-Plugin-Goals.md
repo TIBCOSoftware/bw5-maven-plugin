@@ -13,6 +13,7 @@ User-facing reference for all plugin goals. Describes what each goal does, the p
 | [`bw5module`](#bw5module) | Packages a library as a projlib | `package` |
 | [`validate`](#validate) | Validates project structure and integrity | `verify` |
 | [`deploy-config`](#deploy-config) | Generates environment-specific deployment configuration files | `generate-resources` |
+| [`ear-config`](#ear-config) | Generates the deployment files from an already built EAR, without a project | _(standalone)_ |
 | [`site`](#site) | Generates an HTML documentation site | `site` |
 | [`run`](#run) | Runs the BW5 application locally | _(standalone)_ |
 | [`designer-setup`](#designer-setup) | Syncs Maven dependencies for TIBCO Designer | _(standalone)_ |
@@ -288,6 +289,31 @@ mvn generate-resources \
 4. Generated service defaults
 
 Set `bw5.deployConfig.projectPropertiesPrecedence=false` to flip levels 2 and 3 in **both** lists, so the common/global file wins over the project file. Inline `-D` overrides always keep the top priority.
+
+---
+
+## `ear-config`
+
+Generates the deployment files from an EAR that is already built (`buildear`, TIBCO Designer or `bwear`), with no Maven project around it. The files and their names are those of `bwear`, named after the EAR file and written to `target/` under the current directory (or `project.package.directory` / `deploy.descriptor.final` when defined). The model is read from the EAR's deployment descriptors the way AppManage exports one: global variables from the EAR's `TIBCO.xml`, processes and runtime variables from each PAR's, adapter type, SDK properties and runtime variables from each AAR's, services in the EAR's module order.
+
+> **When to use:** The EAR is built outside Maven (e.g. with `buildear`) and the deployment configuration for an environment is still wanted from the same tool and the same property files.
+
+```bash
+mvn com.tibco.bw:bw5-maven-plugin:ear-config -Dbw5.ear=MyApp-1.2.0.ear \
+    -Dbw5.deployConfig.projectPropertiesFile=config/qa/MyApp-gv.properties
+```
+
+| Parameter | Maven property | Default | Description |
+|---|---|---|---|
+| `ear` | `bw5.ear` | — (required) | The EAR to read |
+| `finalName` | `bw5.ear.finalName` | _(EAR file name without `.ear`)_ | Base name of the generated files |
+| `appVersion` | `bw5.ear.appVersion` | _(from the file name)_ | Version in the files' headers and default image tag: what follows `<application>-` in the EAR file name, otherwise `1.0.0` |
+| `currentValues` | `bw5.ear.currentValues` | _(none)_ | XML exported by AppManage from the Administrator (the application configuration). Its global variable values replace the EAR's in every generated file; variables it lacks keep the EAR's value, and a password it has empty keeps the EAR's too. Explicit `bw5.deployConfig.*` / `bw5.global.*` overrides still win |
+| `generateDeployXml`, `generateProperties`, `generateServicesProperties`, `generateValuesYaml`, `generateStandaloneValuesYaml` | `bw5.generate*` | `true` | Same as in `bwear` |
+| `globalPropertiesFile`, `projectPropertiesFile`, `globalServicePropertiesFile`, `servicePropertiesFile`, `projectPropertiesPrecedence` | `bw5.deployConfig.*` | — | Overrides, same as in `bwear`; `bw5.global.*`, `bw5.project.*` and `bw5.service.*` too |
+| `deployDescription`, `deployContact`, `imageRepository`, `imageTag`, `workload` | `bw5.deploy.*`, `bw5.image.*`, `bw5.workload` | — | Same as in `bwear` |
+| — | `project.package.directory` / `deploy.descriptor.final` | — | Output directory and `-deploy.xml` path when defined, as in `bwear` |
+| `skip` | `bw5.skip` | `false` | If `true`, skips the goal |
 
 ---
 
